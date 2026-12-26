@@ -1,0 +1,6 @@
+{
+  "name": "MCafk Fix Workbench",
+  "description": "Verified mobility fix workbench and interactive physics lab for SayGreyAllDay/AFK-Bot on slabs, stairs, chests, and solid blocks.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

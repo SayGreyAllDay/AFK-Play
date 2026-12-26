@@ -1,0 +1,150 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index b078049..46d1a94 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -10,8 +10,8 @@ android {
+         applicationId "app.afkbot"
+         minSdk 26
+         targetSdk 35
+-        versionCode 49
+-        versionName "7.25"
++        versionCode 50
++        versionName "7.26"
+     }
+ 
+     signingConfigs {
+diff --git a/app/src/main/java/app/afkbot/Bot.java b/app/src/main/java/app/afkbot/Bot.java
+index 90c0d88..8d834ba 100644
+--- a/app/src/main/java/app/afkbot/Bot.java
++++ b/app/src/main/java/app/afkbot/Bot.java
+@@ -684,8 +684,10 @@ final class Bot {
+                 Shapes.setVersion(vdata);
+                 Hub.log("Chests, inventory and block names ready");
+             } catch (Exception e) {
+-                Hub.log("Container support unavailable: " + e.getMessage());
++                Hub.log("WARNING: Block collision shapes failed to load (" + e.getMessage() + ") - slabs, stairs and chests will behave as full blocks");
+             }
++        } else if (Proto.PROTOCOLS[idx] >= 764) {
++            Hub.log("WARNING: No version loader attached - block collision shapes unavailable (slabs, stairs and chests fall back to full blocks)");
+         }
+         MapData.setVersion(idx, serverProto > 0 ? Math.min(proto, Proto.PROTOCOLS[Proto.PROTOCOLS.length - 1]) : proto);
+         playerType = Proto.PLAYER_TYPE[idx];
+@@ -2453,6 +2455,8 @@ final class Bot {
+                 onGroundM = false;
+                 hCollideM = false;
+                 minorHCollideM = false;
++                fallDistanceM = 0;
++                sprintingM = false;
+                 if (doorRoute || doorWaiting || doorGoalActive) {
+                     doorSequence.incrementAndGet();
+                     doorWaiting = false;
+@@ -3002,14 +3006,16 @@ final class Bot {
+             double moved = Math.sqrt((x - diagX) * (x - diagX) + (z - diagZ) * (z - diagZ));
+             int bx = (int) Math.floor(x), by = (int) Math.floor(y), bz = (int) Math.floor(z);
+             boolean loaded = MapData.stateAt(bx, by, bz) >= 0;
++            boolean shapesReady = Shapes.known();
+             String why;
+             if (!loaded) why = "the chunk you're in isn't loaded yet (keep Show terrain or 3D on)";
++            else if (!shapesReady && proto >= 764) why = "block collision shapes aren't loaded (slabs, stairs and chests are treated as full cubes)";
+             else if (corrections > diagCorr) why = "the server pulled you back " + (corrections - diagCorr) + "x (see 'Server corrected' lines)";
+             else if (moved < 0.2 && diagBlocked > diagTicks / 2) why = "a block is in the way (" + blocksAround() + ")";
+             else if (moved < 0.2) why = "not moving although keys are held (" + blocksAround() + ", onGround=" + onGroundM + ")";
+             else why = "ok";
+-            Hub.log(String.format(Locale.US, "Drive: held %.1fs, moved %.2f blocks, at %.1f, %.1f, %.1f (vy=%.3f ground=%b hColl=%b water=%b bubble=%d sprint=%b) - %s",
+-                    diagTicks / 20.0, moved, x, y, z, vyM, onGroundM, hCollideM, inWater, lastBubbleDir, sprintingM, why));
++            Hub.log(String.format(Locale.US, "Drive: held %.1fs, moved %.2f blocks, at %.1f, %.1f, %.1f (vy=%.3f ground=%b hColl=%b water=%b bubble=%d sprint=%b shapes=%b sneak=%b crouch=%b manual=%b mod=%b door=%b) - %s",
++                    diagTicks / 20.0, moved, x, y, z, vyM, onGroundM, hCollideM, inWater, lastBubbleDir, sprintingM, shapesReady, inSneak, crouchPose, manual, modControl, doorTraversalActive(), why));
+         }
+         diagAt = now;
+         diagX = x;
+@@ -3143,14 +3149,19 @@ final class Bot {
+         boolean vColl = r[1] != dy;
+         if ((r[0] != dx || r[2] != dz) && (wasGround || vColl && dy < 0)) {
+             double baseY = vColl ? y + r[1] : y; // start from where we landed if we hit the ground this tick
+-            double have = r[0] * r[0] + r[2] * r[2];
+-            for (float h : stepHeights(x, baseY, z, dx, dz, vColl, (float) r[1])) {
++            double bestDistSq = r[0] * r[0] + r[2] * r[2];
++            double[] best = r;
++            float skip = vColl ? 0.0f : (float) r[1];
++            for (float h : stepHeights(x, baseY, z, dx, dz, vColl, skip)) {
+                 double[] t = collideFrom(x, baseY, z, dx, h, dz);
+-                if (t[0] * t[0] + t[2] * t[2] > have) {
+-                    r = new double[]{t[0], t[1] + (baseY - y), t[2]};
+-                    break;
++                double tSq = t[0] * t[0] + t[2] * t[2];
++                if (tSq > bestDistSq + 1e-10) {
++                    bestDistSq = tSq;
++                    best = new double[]{t[0], t[1] + (baseY - y), t[2]};
++                    if (t[0] == dx && t[2] == dz) break;
+                 }
+             }
++            r = best;
+         }
+         x += r[0];
+         y += r[1];
+@@ -3197,7 +3208,7 @@ final class Bot {
+                         if (bx1 <= x0 || bx0 >= x1 || by1 <= y0 || by0 >= y1 || bz1 <= z0 || bz0 >= z1) continue;
+                         for (double c : new double[]{by0, by1}) {
+                             float f = (float) (c - oy);
+-                            if (f >= 0 && f <= (float) STEP && f != skip) out.add(f); // float compare, like vanilla
++                            if ((vColl ? f > 0 : f >= 0) && f <= (float) STEP && f != skip) out.add(f); // skip 0 when already grounded at baseY
+                         }
+                     }
+         float[] r = new float[out.size()];
+@@ -3251,8 +3262,8 @@ final class Bot {
+                             if (hi[a] <= b0[a] + 1e-7 || lo[a] >= b1[a] - 1e-7) overlap = false;
+                         }
+                         if (!overlap) continue;
+-                        if (d > 0 && b0[axis] >= hi[axis] - 1e-7) d = Math.min(d, b0[axis] - hi[axis]);
+-                        else if (d < 0 && b1[axis] <= lo[axis] + 1e-7) d = Math.max(d, b1[axis] - lo[axis]);
++                        if (d > 0 && b0[axis] >= hi[axis] - 1e-7) d = Math.min(d, Math.max(0.0, b0[axis] - hi[axis]));
++                        else if (d < 0 && b1[axis] <= lo[axis] + 1e-7) d = Math.max(d, Math.min(0.0, b1[axis] - lo[axis]));
+                     }
+                 }
+         return d;
+diff --git a/app/src/main/java/app/afkbot/ModNav.java b/app/src/main/java/app/afkbot/ModNav.java
+index b77d3da..2299136 100644
+--- a/app/src/main/java/app/afkbot/ModNav.java
++++ b/app/src/main/java/app/afkbot/ModNav.java
+@@ -351,7 +351,7 @@ final class ModNav {
+         boolean wet = b.inWater();
+         boolean isStairStep = Shapes.type(ModWorld.state(next[0], next[1] - 1, next[2])) == Shapes.STAIRS;
+         boolean headroom = ModWorld.passable(feet[0], feet[1] + 2, feet[2]);
+-        boolean needJump = next[1] > feet[1] && headroom && (isStairStep ? b.hCollide() && b.onGround() : (b.onGround() || b.hCollide()));
++        boolean needJump = shouldJumpStep(b.y(), next[1], feet[1], isStairStep, headroom, b.onGround(), b.hCollide());
+         boolean jump = wet ? next[1] >= feet[1] : (!isDoorStep && needJump);
+         boolean sprinting = sprint && !wet && !isDoorStep && !nextIsDoor && path.size() - at > 2 && b.food() > 6;
+         // Slow down onto a narrow last step so it doesn't overshoot (not when the step is down).
+@@ -360,6 +360,14 @@ final class ModNav {
+         checkStuck(b, ax, ay, az);
+     }
+ 
++    /** Avoid jumping for rises <= 0.6 blocks (slab/stair step-up handles them without bonking low ceilings). */
++    static boolean shouldJumpStep(double playerY, int nextY, int feetY, boolean isStairStep, boolean headroom, boolean onGround, boolean hCollide) {
++        if (nextY <= feetY || !headroom) return false;
++        double rise = nextY - playerY;
++        if (isStairStep || rise <= 0.6) return hCollide && onGround;
++        return onGround || hCollide;
++    }
++
+     /** Stuck: no closer to where this step is headed for three seconds (five in water). */
+     private void checkStuck(Body b, double tx, double ty, double tz) {
+         double ex = b.x() - tx, ey = b.y() - ty, ez = b.z() - tz;
+diff --git a/desktop/src/app/afkbot/MovementTest.java b/desktop/src/app/afkbot/MovementTest.java
+index 89f133a..ba161a6 100644
+--- a/desktop/src/app/afkbot/MovementTest.java
++++ b/desktop/src/app/afkbot/MovementTest.java
+@@ -115,7 +115,12 @@ public final class MovementTest {
+                         && !doorGoalActiveField.getBoolean(cancelBot)
+                         && !cancelBot.doorTraversalActive());
+ 
+-        int total = 14;
++        check("ModNav skips jumping for <=0.6 slab/stair step-up unless blocked",
++                !ModNav.shouldJumpStep(64.5, 65, 64, false, true, true, false)
++                        && ModNav.shouldJumpStep(64.5, 65, 64, false, true, true, true)
++                        && ModNav.shouldJumpStep(64.0, 65, 64, false, true, true, false)
++                        && !ModNav.shouldJumpStep(64.5, 65, 64, false, false, true, true));
++        int total = 15;
+         System.out.println("DONE: " + passed + " passed, " + (total - passed) + " failed");
+         if (passed != total) System.exit(1);
+         System.exit(0);
