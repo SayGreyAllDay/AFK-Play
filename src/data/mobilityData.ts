@@ -24,8 +24,8 @@ export const REPO_META = {
   patchUrl: '/mcafk-mobility-fix.patch',
   prevPatchFile: 'mcafk-play-and-mod-api-v2.patch',
   prevPatchUrl: '/mcafk-play-and-mod-api-v2.patch',
-  diffSummary: '8 files changed, 352 insertions(+), 178 deletions(-)',
-  javaFilesPatched: 6,
+  diffSummary: '11 files changed, 412 insertions(+), 194 deletions(-)',
+  javaFilesPatched: 9,
 };
 
 export const ROOT_CAUSES: RootCauseItem[] = [
@@ -171,6 +171,11 @@ export const VERIFIED_OK_CHECKS = [
     location: 'Bot.java:2707-2720',
     result: 'ENTITY_ACTION IDs (1/2 on proto >= 771, 3/4 earlier) and player_input bit flags match 1.21.2+ / 1.21.6+ specs.',
   },
+  {
+    area: 'Full Bright module & Play-mode lighting',
+    location: 'MainActivity.java:1831, GameRenderer.java:145-152, GameHud.java:702',
+    result: 'Persists fullBright in Settings/Bot.Config, toggles live from Modules and Play Pause Menu, and applies full-brightness lighting cleanly in GL shaders and GameLight.',
+  },
 ];
 
 export const LOCAL_VERIFY_COMMANDS = [
@@ -179,7 +184,7 @@ export const LOCAL_VERIFY_COMMANDS = [
     cmd: 'git apply --check mcafk-mobility-fix.patch',
   },
   {
-    label: 'Run unit movement & double-precision step suite (19 tests)',
+    label: 'Run unit movement, step & lighting suite (20 tests)',
     cmd: 'desktop/run.sh movement',
   },
   {

@@ -699,8 +699,10 @@ final class GameHud extends View {
         menuButton(c, "sens", x, y + gap * 2, half, bh, "Sensitivity: " + sensitivity + "%");
         menuButton(c, "coords", x + half + 4 * gui, y + gap * 2, half, bh, "Coordinates: " + (showCoords ? "ON" : "OFF"));
         menuButton(c, "autodoor", x, y + gap * 3, half, bh, "Auto Door: " + (autoDoor ? "ON" : "OFF"));
-        menuButton(c, "chatbtn", x + half + 4 * gui, y + gap * 3, half, bh, "Chat");
-        menuButton(c, "leave", x, y + gap * 4, bw, bh, "Leave Play mode");
+        boolean bright = Settings.get(getContext()).fullBright;
+        menuButton(c, "fullbright", x + half + 4 * gui, y + gap * 3, half, bh, "Full Bright: " + (bright ? "ON" : "OFF"));
+        menuButton(c, "chatbtn", x, y + gap * 4, half, bh, "Chat");
+        menuButton(c, "leave", x + half + 4 * gui, y + gap * 4, half, bh, "Leave Play");
         textCentered(c, "Experimental. The bot stays online when you leave.", w / 2f, y + gap * 5 + 2 * gui, 0xFFA0A0A0, Math.max(1, gui * 0.75f));
     }
 
@@ -1041,6 +1043,11 @@ final class GameHud extends View {
             if (!autoDoor && b != null) b.cancelDoorTraversal();
             saveSettings();
             host.message("Auto iron door " + (autoDoor ? "enabled" : "disabled - tap walks manually"));
+        } else if (id.equals("fullbright")) {
+            Bot.Config cfg = Settings.get(getContext());
+            cfg.fullBright = !cfg.fullBright;
+            Settings.save(getContext(), cfg);
+            host.message("Full Bright " + (cfg.fullBright ? "enabled" : "disabled"));
         } else if (id.equals("leave")) {
             clearTouchInputs(b);
             host.leave();

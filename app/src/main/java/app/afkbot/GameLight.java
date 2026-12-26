@@ -21,6 +21,17 @@ final class GameLight {
 
     /** RGB multipliers (0..1) for sky light s and block light b (both 0..15) at the given daylight (0..1). */
     static void color(int s, int b, float daylight, float[] out) {
+        color(s, b, daylight, false, out);
+    }
+
+    /** Same as color(), returning full brightness (1, 1, 1) when Full Bright is enabled. */
+    static void color(int s, int b, float daylight, boolean fullBright, float[] out) {
+        if (fullBright) {
+            out[0] = 1f;
+            out[1] = 1f;
+            out[2] = 1f;
+            return;
+        }
         float sky = curve(s / 15f * (0.2f + 0.8f * daylight));
         float blk = curve(b / 15f);
         // block light: warm (torches); sky light: neutral by day, a little blue at night

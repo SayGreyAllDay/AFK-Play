@@ -40,6 +40,7 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
     volatile int[] targetBlock; // x, y, z, face
     volatile World.Dot targetEntity;
     volatile float reach = 4.5f;
+    volatile boolean fullBright;
 
     // ---- sections ----
     private static final class Section {
@@ -125,7 +126,7 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
 
     // ---- GL ----
     private final GameSky sky = new GameSky();
-    private int prog, aPos, aUv, aCol, aLight, uMvp, uOff, uDay, uFog, uFogRange, uAlphaRef, uTex;
+    private int prog, aPos, aUv, aCol, aLight, uMvp, uOff, uDay, uFullBright, uFog, uFogRange, uAlphaRef, uTex;
     private int lineProg, lPos, lMvp, lColor, lOff;
     private int texId, indexBuf;
     private GameAssetStore.Loaded uploaded;
@@ -137,16 +138,20 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
 
     private static final String VS =
             "attribute vec3 aPos; attribute vec2 aUv; attribute vec4 aCol; attribute vec2 aLight;\n" +
-            "uniform mat4 uMvp; uniform vec3 uOff; uniform float uDay; uniform vec2 uFogRange;\n" +
+            "uniform mat4 uMvp; uniform vec3 uOff; uniform float uDay; uniform float uFullBright; uniform vec2 uFogRange;\n" +
             "varying vec2 vUv; varying vec4 vCol; varying vec3 vLight; varying float vFog;\n" +
             "float curve(float l) { float b = l / (4.0 - 3.0 * l); float i = 1.0 - b; return mix(b, 1.0 - i * i * i * i, 0.5); }\n" +
             "void main() {\n" +
             "  vec3 p = aPos / 512.0 + uOff;\n" +
             "  gl_Position = uMvp * vec4(p, 1.0);\n" +
             "  vUv = aUv; vCol = aCol;\n" +
-            "  float sky = curve(aLight.x * (0.2 + 0.8 * uDay)); float blk = curve(aLight.y);\n" +
-            "  vec3 c = vec3(max(sky * (0.85 + 0.15 * uDay), blk), max(sky * (0.88 + 0.12 * uDay), blk * 0.9), max(sky, blk * 0.75));\n" +
-            "  vLight = 0.04 + c * 0.96;\n" +
+            "  if (uFullBright > 0.5) {\n" +
+            "    vLight = vec3(1.0);\n" +
+            "  } else {\n" +
+            "    float sky = curve(aLight.x * (0.2 + 0.8 * uDay)); float blk = curve(aLight.y);\n" +
+            "    vec3 c = vec3(max(sky * (0.85 + 0.15 * uDay), blk), max(sky * (0.88 + 0.12 * uDay), blk * 0.9), max(sky, blk * 0.75));\n" +
+            "    vLight = 0.04 + c * 0.96;\n" +
+            "  }\n" +
             "  vFog = clamp((length(p) - uFogRange.x) / (uFogRange.y - uFogRange.x), 0.0, 1.0);\n" +
             "}";
     private static final String FS =
@@ -172,6 +177,7 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
         uMvp = GLES20.glGetUniformLocation(prog, "uMvp");
         uOff = GLES20.glGetUniformLocation(prog, "uOff");
         uDay = GLES20.glGetUniformLocation(prog, "uDay");
+        uFullBright = GLES20.glGetUniformLocation(prog, "uFullBright");
         uFog = GLES20.glGetUniformLocation(prog, "uFog");
         uFogRange = GLES20.glGetUniformLocation(prog, "uFogRange");
         uAlphaRef = GLES20.glGetUniformLocation(prog, "uAlphaRef");
@@ -252,9 +258,11 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
         GLES20.glDepthFunc(GLES20.GL_LEQUAL);
         GLES20.glEnable(GLES20.GL_CULL_FACE);
         GLES20.glCullFace(GLES20.GL_BACK);
+        boolean bright = fullBright || (Hub.config != null && Hub.config.fullBright);
         GLES20.glUseProgram(prog);
         GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0);
         GLES20.glUniform1f(uDay, day);
+        GLES20.glUniform1f(uFullBright, bright ? 1f : 0f);
         GLES20.glUniform3f(uFog, sr, sg, sb);
         GLES20.glUniform2f(uFogRange, far * 0.72f, far);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
@@ -294,10 +302,10 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
         GLES20.glDisableVertexAttribArray(aLight);
 
         pickTarget(fx, fy, fz);
-        drawEntities(day, sr, sg, sb, far);
+        drawEntities(day, bright, sr, sg, sb, far);
         drawCracks(a);
         drawOutline();
-        drawHand(a, day, aspect);
+        drawHand(a, day, bright, aspect);
     }
 
     private double dist2(Section s) {
@@ -739,7 +747,7 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
     }
 
     /** Players and mobs with their real models (boxes while a model downloads), plus name tag positions. */
-    private void drawEntities(float day, float sr, float sg, float sb, float far) {
+    private void drawEntities(float day, boolean bright, float sr, float sg, float sb, float far) {
         List<World.Dot> dots = World.snapshot(null);
         List<Object[]> tags = new ArrayList<Object[]>();
         double px = World.selfX, py = World.selfY, pz = World.selfZ;
@@ -773,7 +781,7 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
             int[] g = modelGl(m);
             int l = MapData.lightAt((int) Math.floor(px + d.dx), (int) Math.floor(py + d.dy + 0.5), (int) Math.floor(pz + d.dz));
             if (l < 0) l = 0xF0;
-            GameLight.color(l >> 4, l & 15, day, lc);
+            GameLight.color(l >> 4, l & 15, day, bright, lc);
             GLES20.glUniform3f(euLight, lc[0], lc[1], lc[2]);
             GLES20.glUniform4f(euTint, 1f, 1f, 1f, d == targetEntity ? 0.18f : 0f);
             double a = Math.toRadians(d.yaw + 180);
@@ -822,7 +830,7 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
         List<World.Dot> items = new ArrayList<World.Dot>(), others = new ArrayList<World.Dot>();
         for (World.Dot d : boxes) (d.kind == 'i' ? items : others).add(d);
         if (!items.isEmpty()) others.addAll(drawItems(items));
-        if (!others.isEmpty()) drawBoxes(others, day);
+        if (!others.isEmpty()) drawBoxes(others, day, bright);
     }
 
     private GameIcons icons;
@@ -920,7 +928,7 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
     }
 
     /** Entities without a model yet (and items not known yet): shaded boxes. */
-    private void drawBoxes(List<World.Dot> dots, float day) {
+    private void drawBoxes(List<World.Dot> dots, float day, boolean bright) {
         GLES20.glUseProgram(lineProg);
         GLES20.glUniformMatrix4fv(lMvp, 1, false, mvp, 0);
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
@@ -935,7 +943,7 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
             GLES20.glUniform3f(lOff, (float) (px + d.dx - camX), (float) (py + d.dy - camY) + bob, (float) (pz + d.dz - camZ));
             int l = MapData.lightAt((int) Math.floor(px + d.dx), (int) Math.floor(py + d.dy + 0.5), (int) Math.floor(pz + d.dz));
             if (l < 0) l = 0xF0;
-            GameLight.color(l >> 4, l & 15, day, lc);
+            GameLight.color(l >> 4, l & 15, day, bright, lc);
             float[] shade = {1f, 0.5f, 0.8f, 0.8f, 0.6f, 0.6f};
             for (int f = 0; f < 6; f++) {
                 float[][] c = GameMesher.cornersOf(f, new float[]{-w / 2, 0, -w / 2, w / 2, h, w / 2});
@@ -973,7 +981,7 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
         if (now - swingAt > 250) swingAt = now;
     }
 
-    private void drawHand(GameAssetStore.Loaded a, float day, float aspect) {
+    private void drawHand(GameAssetStore.Loaded a, float day, boolean bright, float aspect) {
         if (icons == null || iconsFor != a) {
             icons = new GameIcons(a.files, a.atlas);
             iconsFor = a;
@@ -1051,6 +1059,7 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
         GLES20.glUniform3f(uOff, 0, 0, 0);
         GLES20.glUniform2f(uFogRange, 1e6f, 2e6f);
         GLES20.glUniform1f(uDay, day);
+        GLES20.glUniform1f(uFullBright, bright ? 1f : 0f);
         GLES20.glUniform1f(uAlphaRef, 0.5f);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId);
         GLES20.glDisable(GLES20.GL_CULL_FACE);
@@ -1134,6 +1143,7 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
         GLES20.glUniform1f(uAlphaRef, 0.01f);
         GLES20.glUniform2f(uFogRange, 1e6f, 2e6f);
         GLES20.glUniform1f(uDay, 1f);
+        GLES20.glUniform1f(uFullBright, 0f);
         GLES20.glEnableVertexAttribArray(aPos);
         GLES20.glEnableVertexAttribArray(aUv);
         GLES20.glEnableVertexAttribArray(aCol);

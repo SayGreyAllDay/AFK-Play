@@ -1828,6 +1828,11 @@ public class MainActivity extends Activity implements Hub.Listener {
                 cfg.autoReconnect = v;
             }
         });
+        module(col, "Full Bright", "See clearly in caves, dark rooms, and at night without torches in Play mode.", cfg.fullBright, new Toggle() {
+            public void set(boolean v) {
+                cfg.fullBright = v;
+            }
+        });
 
         LinearLayout fr = card(col);
         fr.addView(text("Friends", 16, TEXT, true));

@@ -49,6 +49,7 @@ final class Settings {
         c.friends = p.getString("friends", "");
         c.minimap = p.getBoolean("minimap", true);
         c.viewDistance = p.getInt("viewDistance", 6);
+        c.fullBright = p.getBoolean("fullBright", false);
         return c;
     }
 
@@ -75,6 +76,7 @@ final class Settings {
                 .putString("friends", c.friends)
                 .putBoolean("minimap", c.minimap)
                 .putInt("viewDistance", c.viewDistance)
+                .putBoolean("fullBright", c.fullBright)
                 .apply();
     }
 }

@@ -62,10 +62,11 @@ final class Bot {
         // Visual Range
         volatile boolean visualRange = true;
         volatile String friends = "";
-        // Map / render distance
+        // Map / render distance / visuals
         volatile boolean minimap = true;
         volatile boolean view3d = false;
         volatile int viewDistance = 6;
+        volatile boolean fullBright = false;
 
         /** Chunks are requested whenever minimap, 3D preview, or Play mode shows terrain. */
         boolean wantChunks() {

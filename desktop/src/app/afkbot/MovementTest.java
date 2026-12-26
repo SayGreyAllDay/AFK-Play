@@ -166,7 +166,14 @@ public final class MovementTest {
         check("Vanilla drop-back sweep drops player into air past thin lip instead of hovering grounded",
                 pitDrop[4] == 0.0 && Math.abs(pitDrop[1] - (-0.0784)) < 1e-6);
 
-        int total = 19;
+        float[] darkLight = new float[3];
+        float[] fullLight = new float[3];
+        GameLight.color(0, 0, 0f, false, darkLight);
+        GameLight.color(0, 0, 0f, true, fullLight);
+        check("GameLight.color returns ambient dark (~0.04) normally and (1,1,1) when Full Bright is enabled",
+                darkLight[0] < 0.1f && fullLight[0] == 1f && fullLight[1] == 1f && fullLight[2] == 1f);
+
+        int total = 20;
         System.out.println("DONE: " + passed + " passed, " + (total - passed) + " failed");
         if (passed != total) System.exit(1);
         System.exit(0);

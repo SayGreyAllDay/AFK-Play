@@ -38,6 +38,7 @@ public class GameActivity extends Activity implements GameHud.Host {
         if (Build.VERSION.SDK_INT >= 28)
             getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
 
+        Settings.get(getApplicationContext());
         renderer = new GameRenderer();
         gl = new GLSurfaceView(this);
         gl.setEGLContextClientVersion(2);

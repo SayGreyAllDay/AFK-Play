@@ -14,12 +14,19 @@ index b078049..d136ee6 100644
  
      signingConfigs {
 diff --git a/app/src/main/java/app/afkbot/Bot.java b/app/src/main/java/app/afkbot/Bot.java
-index 90c0d88..ea5894b 100644
+index 90c0d88..a9795f1 100644
 --- a/app/src/main/java/app/afkbot/Bot.java
 +++ b/app/src/main/java/app/afkbot/Bot.java
-@@ -67,9 +67,9 @@ final class Bot {
+@@ -62,14 +62,15 @@ final class Bot {
+         // Visual Range
+         volatile boolean visualRange = true;
+         volatile String friends = "";
+-        // Map / render distance
++        // Map / render distance / visuals
+         volatile boolean minimap = true;
          volatile boolean view3d = false;
          volatile int viewDistance = 6;
++        volatile boolean fullBright = false;
  
 -        /** Chunks are only requested while something shows terrain. */
 +        /** Chunks are requested whenever minimap, 3D preview, or Play mode shows terrain. */
@@ -29,7 +36,7 @@ index 90c0d88..ea5894b 100644
          }
  
          float logoutHealth() {
-@@ -144,6 +144,7 @@ final class Bot {
+@@ -144,6 +145,7 @@ final class Bot {
      private volatile boolean manualBeforeGoal;
      private volatile boolean doorRoute, doorWaiting, doorGoalActive, keepManualOnRelease;
      private int doorRetries;
@@ -37,7 +44,7 @@ index 90c0d88..ea5894b 100644
      private final AtomicInteger doorSequence = new AtomicInteger();
      private int doorBlockX, doorBlockY, doorBlockZ;
      private volatile double doorGoalX, doorGoalY, doorGoalZ;
-@@ -325,13 +326,21 @@ final class Bot {
+@@ -325,13 +327,21 @@ final class Bot {
          walkTo(gx, gz, ms, true);
      }
  
@@ -65,7 +72,7 @@ index 90c0d88..ea5894b 100644
      }
  
      private static double reachToOutline(int bx, int by, int bz) {
-@@ -368,28 +377,32 @@ final class Bot {
+@@ -368,28 +378,32 @@ final class Bot {
          return offset >= 0 ? -1 : 1;
      }
  
@@ -109,7 +116,7 @@ index 90c0d88..ea5894b 100644
      }
  
      /**
-@@ -421,6 +434,9 @@ final class Bot {
+@@ -421,6 +435,9 @@ final class Bot {
                      }
                  }
          boolean open = "true".equals(Shapes.prop(st, "open"));
@@ -119,7 +126,7 @@ index 90c0d88..ea5894b 100644
          if (best == null && !open) return "No button or lever within reach of this door - walk closer to the button";
          if (modControl && !doorRoute && !doorWaiting) return "A mod already has movement control";
          if (doorRoute || doorWaiting || doorGoalActive) cancelDoorTraversal();
-@@ -448,11 +464,18 @@ final class Bot {
+@@ -448,11 +465,18 @@ final class Bot {
          doorRetries = 0;
          final ScheduledExecutorService t = ticker;
          if (t == null) return "Not connected";
@@ -140,7 +147,7 @@ index 90c0d88..ea5894b 100644
          emitDoor(best != null && !open ? "opening" : "entered", dx0, dy0, dz0, "");
          waitForDoor(dx0, dy0, dz0, best, attempt, retryAt, openDeadline);
          return best != null && !open ? "Pressing trigger and walking through..." : "Walking through...";
-@@ -491,10 +514,11 @@ final class Bot {
+@@ -491,10 +515,11 @@ final class Bot {
                  }
                  doorWaiting = false;
                  if (!isOpen) {
@@ -153,7 +160,7 @@ index 90c0d88..ea5894b 100644
                  // Re-center goal away from the open door's 3/16-thick plate now that its open state is known.
                  double[] dc = ModWorld.openDoorCenter(x, y, z);
                  String facing = Shapes.prop(current, "facing");
-@@ -512,8 +536,11 @@ final class Bot {
+@@ -512,8 +537,11 @@ final class Bot {
                  }
                  if (!startDoorRoute(x, y, z)) {
                      // Fallback: walk directly through the centered open gap without sprinting into the plate.
@@ -167,7 +174,7 @@ index 90c0d88..ea5894b 100644
                      emitDoor("entered", x, y, z, "direct fallback");
                  }
              }
-@@ -538,9 +565,12 @@ final class Bot {
+@@ -538,9 +566,12 @@ final class Bot {
              }
          }, bounds);
          if (!found) return false;
@@ -183,7 +190,7 @@ index 90c0d88..ea5894b 100644
          return true;
      }
  
-@@ -564,6 +594,7 @@ final class Bot {
+@@ -564,6 +595,7 @@ final class Bot {
          doorRoute = false;
          doorWaiting = false;
          doorGoalActive = false;
@@ -191,7 +198,7 @@ index 90c0d88..ea5894b 100644
          keepManualOnRelease = false;
          goalX = Double.NaN;
          modKeyControl = false;
-@@ -684,8 +715,10 @@ final class Bot {
+@@ -684,8 +716,10 @@ final class Bot {
                  Shapes.setVersion(vdata);
                  Hub.log("Chests, inventory and block names ready");
              } catch (Exception e) {
@@ -203,7 +210,7 @@ index 90c0d88..ea5894b 100644
          }
          MapData.setVersion(idx, serverProto > 0 ? Math.min(proto, Proto.PROTOCOLS[Proto.PROTOCOLS.length - 1]) : proto);
          playerType = Proto.PLAYER_TYPE[idx];
-@@ -867,6 +900,7 @@ final class Bot {
+@@ -867,6 +901,7 @@ final class Bot {
      void reloadTerrain() {
          final ScheduledExecutorService t = ticker;
          if (t == null || state != PLAY) return;
@@ -211,7 +218,7 @@ index 90c0d88..ea5894b 100644
          t.execute(new Runnable() {
              @Override
              public void run() {
-@@ -874,10 +908,16 @@ final class Bot {
+@@ -874,10 +909,16 @@ final class Bot {
                      if (batchPending && id(Proto.P_S_CHUNK_BATCH_RECEIVED) >= 0)
                          send(new Buf(id(Proto.P_S_CHUNK_BATCH_RECEIVED)).f32(20f));
                      batchPending = false;
@@ -232,7 +239,7 @@ index 90c0d88..ea5894b 100644
                  } catch (IOException ignored) {
                  }
              }
-@@ -886,12 +926,15 @@ final class Bot {
+@@ -886,12 +927,15 @@ final class Bot {
              @Override
              public void run() {
                  try {
@@ -250,7 +257,7 @@ index 90c0d88..ea5894b 100644
      }
  
      /** Re-sends client settings (e.g. after the render distance was changed in the app). */
-@@ -1081,6 +1124,7 @@ final class Bot {
+@@ -1081,6 +1125,7 @@ final class Bot {
              if (died) {
                  Hub.alert("You died", "Died at " + posText() + " - respawning");
                  Hub.log("You died - respawning automatically");
@@ -258,7 +265,7 @@ index 90c0d88..ea5894b 100644
                  synchronized (this) {
                      respawnPending = true;
                  }
-@@ -1208,6 +1252,7 @@ final class Bot {
+@@ -1208,6 +1253,7 @@ final class Bot {
              World.Ent e = World.get(eid);
              if (e != null && e.kind == 'p') checkPlayers();
          } else if (pid == id(Proto.P_C_RESPAWN)) {
@@ -266,7 +273,7 @@ index 90c0d88..ea5894b 100644
              World.clearEntities(); // changed world
              nearestPlayer = -1;
              if (!legacy()) {
-@@ -2453,20 +2498,17 @@ final class Bot {
+@@ -2453,20 +2499,17 @@ final class Bot {
                  onGroundM = false;
                  hCollideM = false;
                  minorHCollideM = false;
@@ -297,7 +304,7 @@ index 90c0d88..ea5894b 100644
                  }
              }
              if (first) nextJumpAt = System.currentTimeMillis() + 5000;
-@@ -2524,10 +2566,16 @@ final class Bot {
+@@ -2524,10 +2567,16 @@ final class Bot {
      private void onTick() throws IOException {
          if (state != PLAY) return;
          boolean doAction = false, doMove = false, ground = true, detail, startJump = false;
@@ -314,7 +321,7 @@ index 90c0d88..ea5894b 100644
              if (!Double.isNaN(goalX)) {
                  // steer straight at the goal; stop when there or out of time
                  double gdx = goalX - x, gdz = goalZ - z;
-@@ -2535,9 +2583,10 @@ final class Bot {
+@@ -2535,9 +2584,10 @@ final class Bot {
                      goalX = Double.NaN;
                      boolean wasDoorGoal = doorGoalActive;
                      doorGoalActive = false;
@@ -327,7 +334,7 @@ index 90c0d88..ea5894b 100644
                  } else {
                      lookYaw = (float) Math.toDegrees(Math.atan2(-gdx, gdz));
                      lookPitch = 0;
-@@ -2561,25 +2610,19 @@ final class Bot {
+@@ -2561,25 +2611,19 @@ final class Bot {
                          int dState = MapData.stateAt(doorBlockX, doorBlockY, doorBlockZ);
                          boolean doorClosed = dState >= 0 && !"true".equals(Shapes.prop(dState, "open"));
                          double distToDoor = Math.hypot(x - (doorBlockX + 0.5), z - (doorBlockZ + 0.5));
@@ -361,7 +368,7 @@ index 90c0d88..ea5894b 100644
                          }
                      }
                  }
-@@ -2587,15 +2630,30 @@ final class Bot {
+@@ -2587,15 +2631,30 @@ final class Bot {
                  modHadControl = false;
                  manual = manualBeforeMod || GameState.open; // back to you (driving in Play, or not at all)
                  if (!keepManualOnRelease) {
@@ -396,7 +403,7 @@ index 90c0d88..ea5894b 100644
                  driveDiag(now);
                  groundY = y;
                  doMove = true;
-@@ -2632,10 +2690,12 @@ final class Bot {
+@@ -2632,10 +2691,12 @@ final class Bot {
                  // standing still: keep simulating like a real client, so onGround and the downward velocity are
                  // already right when you start walking (and you fall if the block under you goes away)
                  double px = x, py = y, pz = z;
@@ -410,7 +417,7 @@ index 90c0d88..ea5894b 100644
              detail = tick % 10 == 0;
              World.selfX = x;
              World.selfY = groundY;
-@@ -2644,25 +2704,25 @@ final class Bot {
+@@ -2644,25 +2705,25 @@ final class Bot {
          }
          // Vanilla order each tick: held keys (player_input), then sprint/sneak state, then the move itself.
          // Anticheats check each move against the keys they already know about, so the move must come last.
@@ -446,7 +453,7 @@ index 90c0d88..ea5894b 100644
              wasSneak = false;
              wasSprint = false;
              sprintingM = false;
-@@ -2671,12 +2731,12 @@ final class Bot {
+@@ -2671,12 +2732,12 @@ final class Bot {
              if (cfg.afkSwing) send(new Buf(id(Proto.P_S_SWING)).varInt(0));
              if (cfg.afkSneak) setSneak(true);
              sendMove(true, true, true);
@@ -461,7 +468,7 @@ index 90c0d88..ea5894b 100644
          modActions(); // what mods did this tick goes after the move, as a real client's clicks would
          // 1.21.2+ clients end every tick with this packet; anticheats use it to line up movement
          if (proto >= 768 && id(Proto.P_S_TICK_END) >= 0) send(new Buf(id(Proto.P_S_TICK_END)));
-@@ -2702,13 +2762,8 @@ final class Bot {
+@@ -2702,13 +2763,8 @@ final class Bot {
      private boolean crouchPose;
      private double fallDistanceM;
  
@@ -476,7 +483,7 @@ index 90c0d88..ea5894b 100644
          // like vanilla, don't simulate until the chunk you're in has arrived (unloaded blocks count as solid,
          // and you'd be standing inside one)
          if (!MapData.loaded((int) Math.floor(x), (int) Math.floor(z))) return onGroundM;
-@@ -2716,10 +2771,10 @@ final class Bot {
+@@ -2716,10 +2772,10 @@ final class Bot {
              yaw = lookYaw;
              pitch = Math.max(-90, Math.min(90, lookPitch));
          }
@@ -490,7 +497,7 @@ index 90c0d88..ea5894b 100644
          // the game slows you while in the crouching pose (which follows the key a tick later), not while the key is down
          if (crouchPose && drive) {
              f *= 0.3f;
-@@ -3002,14 +3057,16 @@ final class Bot {
+@@ -3002,14 +3058,16 @@ final class Bot {
              double moved = Math.sqrt((x - diagX) * (x - diagX) + (z - diagZ) * (z - diagZ));
              int bx = (int) Math.floor(x), by = (int) Math.floor(y), bz = (int) Math.floor(z);
              boolean loaded = MapData.stateAt(bx, by, bz) >= 0;
@@ -509,7 +516,7 @@ index 90c0d88..ea5894b 100644
          }
          diagAt = now;
          diagX = x;
-@@ -3107,6 +3164,17 @@ final class Bot {
+@@ -3107,6 +3165,17 @@ final class Bot {
          return "below=" + (below.isEmpty() ? "?" : below) + " feet=" + (feet.isEmpty() ? "air" : feet) + " head=" + (head.isEmpty() ? "air" : head);
      }
  
@@ -527,7 +534,7 @@ index 90c0d88..ea5894b 100644
      /** Collision boxes of the block at a position (unloaded chunks count as solid so you never walk into the void). */
      private static float[][] boxesAt(int bx, int by, int bz) {
          int st = MapData.stateAt(bx, by, bz);
-@@ -3128,9 +3196,9 @@ final class Bot {
+@@ -3128,9 +3197,9 @@ final class Bot {
      }
  
      /**
@@ -540,7 +547,7 @@ index 90c0d88..ea5894b 100644
       */
      private void move(double dx, double dy, double dz) {
          if (sneakingMove) {
-@@ -3138,98 +3206,115 @@ final class Bot {
+@@ -3138,98 +3207,115 @@ final class Bot {
              dx = bo[0];
              dz = bo[1];
          }
@@ -706,7 +713,7 @@ index 90c0d88..ea5894b 100644
          if (d == 0) return 0;
          double[] lo = {px - W, py, pz - W}, hi = {px + W, py + hNow, pz + W};
          double[] slo = lo.clone(), shi = hi.clone();
-@@ -3242,7 +3327,7 @@ final class Bot {
+@@ -3242,7 +3328,7 @@ final class Bot {
          for (int bx = x0; bx <= x1; bx++)
              for (int by = y0; by <= y1; by++)
                  for (int bz = z0; bz <= z1; bz++) {
@@ -715,7 +722,7 @@ index 90c0d88..ea5894b 100644
                          // double first: int + float would be float maths (0.25-block steps at 2M+ coordinates)
                          double[] b0 = {(double) bx + bb[0], (double) by + bb[1], (double) bz + bb[2]}, b1 = {(double) bx + bb[3], (double) by + bb[4], (double) bz + bb[5]};
                          boolean overlap = true;
-@@ -3251,8 +3336,8 @@ final class Bot {
+@@ -3251,8 +3337,8 @@ final class Bot {
                              if (hi[a] <= b0[a] + 1e-7 || lo[a] >= b1[a] - 1e-7) overlap = false;
                          }
                          if (!overlap) continue;
@@ -727,10 +734,18 @@ index 90c0d88..ea5894b 100644
                  }
          return d;
 diff --git a/app/src/main/java/app/afkbot/GameActivity.java b/app/src/main/java/app/afkbot/GameActivity.java
-index 5479db7..386db4e 100644
+index 5479db7..7caab42 100644
 --- a/app/src/main/java/app/afkbot/GameActivity.java
 +++ b/app/src/main/java/app/afkbot/GameActivity.java
-@@ -124,6 +124,7 @@ public class GameActivity extends Activity implements GameHud.Host {
+@@ -38,6 +38,7 @@ public class GameActivity extends Activity implements GameHud.Host {
+         if (Build.VERSION.SDK_INT >= 28)
+             getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+ 
++        Settings.get(getApplicationContext());
+         renderer = new GameRenderer();
+         gl = new GLSurfaceView(this);
+         gl.setEGLContextClientVersion(2);
+@@ -124,6 +125,7 @@ public class GameActivity extends Activity implements GameHud.Host {
          if (hud != null) hud.clearTouchInputs(Hub.bot);
          Bot b = Hub.bot;
          if (b != null) { // let go of every key, so the player doesn't keep walking in the background
@@ -738,7 +753,7 @@ index 5479db7..386db4e 100644
              b.inForward = b.inStrafe = 0;
              b.inJump = false;
              b.inSprint = false;
-@@ -142,6 +143,7 @@ public class GameActivity extends Activity implements GameHud.Host {
+@@ -142,6 +144,7 @@ public class GameActivity extends Activity implements GameHud.Host {
          GameState.breaking.clear();
          Bot b = Hub.bot;
          if (b != null) {
@@ -747,7 +762,7 @@ index 5479db7..386db4e 100644
              b.inJump = b.inSprint = b.inSneak = false;
              b.manual = wasManual;
 diff --git a/app/src/main/java/app/afkbot/GameHud.java b/app/src/main/java/app/afkbot/GameHud.java
-index 183fbea..682a038 100644
+index 183fbea..901df7b 100644
 --- a/app/src/main/java/app/afkbot/GameHud.java
 +++ b/app/src/main/java/app/afkbot/GameHud.java
 @@ -168,11 +168,23 @@ final class GameHud extends View {
@@ -790,7 +805,20 @@ index 183fbea..682a038 100644
          }
          if (Hub.statHealth <= 0) drawDeath(c, w, h);
          else if (Inv.openId >= 0) drawContainer(c, w, h);
-@@ -724,7 +744,7 @@ final class GameHud extends View {
+@@ -679,8 +699,10 @@ final class GameHud extends View {
+         menuButton(c, "sens", x, y + gap * 2, half, bh, "Sensitivity: " + sensitivity + "%");
+         menuButton(c, "coords", x + half + 4 * gui, y + gap * 2, half, bh, "Coordinates: " + (showCoords ? "ON" : "OFF"));
+         menuButton(c, "autodoor", x, y + gap * 3, half, bh, "Auto Door: " + (autoDoor ? "ON" : "OFF"));
+-        menuButton(c, "chatbtn", x + half + 4 * gui, y + gap * 3, half, bh, "Chat");
+-        menuButton(c, "leave", x, y + gap * 4, bw, bh, "Leave Play mode");
++        boolean bright = Settings.get(getContext()).fullBright;
++        menuButton(c, "fullbright", x + half + 4 * gui, y + gap * 3, half, bh, "Full Bright: " + (bright ? "ON" : "OFF"));
++        menuButton(c, "chatbtn", x, y + gap * 4, half, bh, "Chat");
++        menuButton(c, "leave", x + half + 4 * gui, y + gap * 4, half, bh, "Leave Play");
+         textCentered(c, "Experimental. The bot stays online when you leave.", w / 2f, y + gap * 5 + 2 * gui, 0xFFA0A0A0, Math.max(1, gui * 0.75f));
+     }
+ 
+@@ -724,7 +746,7 @@ final class GameHud extends View {
      private int stickId = -1, lookId = -1;
      private float stickX, stickY, kx, ky, lookX, lookY, lookDownX, lookDownY;
      private long lookDownAt;
@@ -799,7 +827,7 @@ index 183fbea..682a038 100644
      private int[] holdTarget;
      private long lastHit;
  
-@@ -742,12 +762,22 @@ final class GameHud extends View {
+@@ -742,12 +764,22 @@ final class GameHud extends View {
          int i = e.getActionIndex();
          int id = e.getPointerId(i);
          Bot b = Hub.bot;
@@ -822,7 +850,7 @@ index 183fbea..682a038 100644
                  if (btn != null) {
                      pressed.put(id, btn);
                      performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-@@ -768,6 +798,7 @@ final class GameHud extends View {
+@@ -768,6 +800,7 @@ final class GameHud extends View {
                  break;
              }
              case MotionEvent.ACTION_MOVE:
@@ -830,7 +858,7 @@ index 183fbea..682a038 100644
                  for (int p = 0; p < e.getPointerCount(); p++) {
                      int pid = e.getPointerId(p);
                      float x = e.getX(p), y = e.getY(p);
-@@ -788,7 +819,6 @@ final class GameHud extends View {
+@@ -788,7 +821,6 @@ final class GameHud extends View {
                                  b.inStrafe = 0;
                                  sprinting = false;
                              } else {
@@ -838,7 +866,7 @@ index 183fbea..682a038 100644
                                  float ax = Math.abs(kx), ay = Math.abs(ky);
                                  b.inForward = ay >= ax * 0.47f ? -Math.signum(ky) : 0;
                                  b.inStrafe = ax >= ay * 0.47f ? -Math.signum(kx) : 0;
-@@ -810,15 +840,14 @@ final class GameHud extends View {
+@@ -810,15 +842,14 @@ final class GameHud extends View {
                  }
                  break;
              case MotionEvent.ACTION_UP:
@@ -856,7 +884,7 @@ index 183fbea..682a038 100644
                          b.inForward = b.inStrafe = 0;
                          b.inSprint = false;
                      }
-@@ -827,10 +856,13 @@ final class GameHud extends View {
+@@ -827,10 +858,13 @@ final class GameHud extends View {
                      lookId = -1;
                      boolean still = Math.abs(e.getX(i) - lookDownX) + Math.abs(e.getY(i) - lookDownY) < 14 * dp;
                      if (holding) stopHold(b);
@@ -871,7 +899,7 @@ index 183fbea..682a038 100644
          }
          return true;
      }
-@@ -838,7 +870,7 @@ final class GameHud extends View {
+@@ -838,7 +872,7 @@ final class GameHud extends View {
      /** Hold detection and hold-to-break, run every frame. */
      private void tickHold() {
          Bot b = Hub.bot;
@@ -880,7 +908,7 @@ index 183fbea..682a038 100644
          if (lookId >= 0 && !holding && System.currentTimeMillis() - lookDownAt >= 300
                  && Math.abs(lookX - lookDownX) + Math.abs(lookY - lookDownY) < 14 * dp) {
              holding = true;
-@@ -890,7 +922,7 @@ final class GameHud extends View {
+@@ -890,7 +924,7 @@ final class GameHud extends View {
  
      /** A short tap: hit the mob you're looking at, or use/place on the block, or use the held item. */
      private void tap(Bot b) {
@@ -889,7 +917,7 @@ index 183fbea..682a038 100644
          r.swing();
          World.Dot e = r.targetEntity;
          if (e != null) {
-@@ -918,11 +950,11 @@ final class GameHud extends View {
+@@ -918,11 +952,11 @@ final class GameHud extends View {
      }
  
      private void press(String id, boolean down, Bot b) {
@@ -905,8 +933,191 @@ index 183fbea..682a038 100644
              return;
          }
          if (!down) return;
+@@ -1009,6 +1043,11 @@ final class GameHud extends View {
+             if (!autoDoor && b != null) b.cancelDoorTraversal();
+             saveSettings();
+             host.message("Auto iron door " + (autoDoor ? "enabled" : "disabled - tap walks manually"));
++        } else if (id.equals("fullbright")) {
++            Bot.Config cfg = Settings.get(getContext());
++            cfg.fullBright = !cfg.fullBright;
++            Settings.save(getContext(), cfg);
++            host.message("Full Bright " + (cfg.fullBright ? "enabled" : "disabled"));
+         } else if (id.equals("leave")) {
+             clearTouchInputs(b);
+             host.leave();
+diff --git a/app/src/main/java/app/afkbot/GameLight.java b/app/src/main/java/app/afkbot/GameLight.java
+index 671a82e..db8b31c 100644
+--- a/app/src/main/java/app/afkbot/GameLight.java
++++ b/app/src/main/java/app/afkbot/GameLight.java
+@@ -21,6 +21,17 @@ final class GameLight {
+ 
+     /** RGB multipliers (0..1) for sky light s and block light b (both 0..15) at the given daylight (0..1). */
+     static void color(int s, int b, float daylight, float[] out) {
++        color(s, b, daylight, false, out);
++    }
++
++    /** Same as color(), returning full brightness (1, 1, 1) when Full Bright is enabled. */
++    static void color(int s, int b, float daylight, boolean fullBright, float[] out) {
++        if (fullBright) {
++            out[0] = 1f;
++            out[1] = 1f;
++            out[2] = 1f;
++            return;
++        }
+         float sky = curve(s / 15f * (0.2f + 0.8f * daylight));
+         float blk = curve(b / 15f);
+         // block light: warm (torches); sky light: neutral by day, a little blue at night
+diff --git a/app/src/main/java/app/afkbot/GameRenderer.java b/app/src/main/java/app/afkbot/GameRenderer.java
+index 5a6579e..903e7d3 100644
+--- a/app/src/main/java/app/afkbot/GameRenderer.java
++++ b/app/src/main/java/app/afkbot/GameRenderer.java
+@@ -40,6 +40,7 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
+     volatile int[] targetBlock; // x, y, z, face
+     volatile World.Dot targetEntity;
+     volatile float reach = 4.5f;
++    volatile boolean fullBright;
+ 
+     // ---- sections ----
+     private static final class Section {
+@@ -125,7 +126,7 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
+ 
+     // ---- GL ----
+     private final GameSky sky = new GameSky();
+-    private int prog, aPos, aUv, aCol, aLight, uMvp, uOff, uDay, uFog, uFogRange, uAlphaRef, uTex;
++    private int prog, aPos, aUv, aCol, aLight, uMvp, uOff, uDay, uFullBright, uFog, uFogRange, uAlphaRef, uTex;
+     private int lineProg, lPos, lMvp, lColor, lOff;
+     private int texId, indexBuf;
+     private GameAssetStore.Loaded uploaded;
+@@ -137,16 +138,20 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
+ 
+     private static final String VS =
+             "attribute vec3 aPos; attribute vec2 aUv; attribute vec4 aCol; attribute vec2 aLight;\n" +
+-            "uniform mat4 uMvp; uniform vec3 uOff; uniform float uDay; uniform vec2 uFogRange;\n" +
++            "uniform mat4 uMvp; uniform vec3 uOff; uniform float uDay; uniform float uFullBright; uniform vec2 uFogRange;\n" +
+             "varying vec2 vUv; varying vec4 vCol; varying vec3 vLight; varying float vFog;\n" +
+             "float curve(float l) { float b = l / (4.0 - 3.0 * l); float i = 1.0 - b; return mix(b, 1.0 - i * i * i * i, 0.5); }\n" +
+             "void main() {\n" +
+             "  vec3 p = aPos / 512.0 + uOff;\n" +
+             "  gl_Position = uMvp * vec4(p, 1.0);\n" +
+             "  vUv = aUv; vCol = aCol;\n" +
+-            "  float sky = curve(aLight.x * (0.2 + 0.8 * uDay)); float blk = curve(aLight.y);\n" +
+-            "  vec3 c = vec3(max(sky * (0.85 + 0.15 * uDay), blk), max(sky * (0.88 + 0.12 * uDay), blk * 0.9), max(sky, blk * 0.75));\n" +
+-            "  vLight = 0.04 + c * 0.96;\n" +
++            "  if (uFullBright > 0.5) {\n" +
++            "    vLight = vec3(1.0);\n" +
++            "  } else {\n" +
++            "    float sky = curve(aLight.x * (0.2 + 0.8 * uDay)); float blk = curve(aLight.y);\n" +
++            "    vec3 c = vec3(max(sky * (0.85 + 0.15 * uDay), blk), max(sky * (0.88 + 0.12 * uDay), blk * 0.9), max(sky, blk * 0.75));\n" +
++            "    vLight = 0.04 + c * 0.96;\n" +
++            "  }\n" +
+             "  vFog = clamp((length(p) - uFogRange.x) / (uFogRange.y - uFogRange.x), 0.0, 1.0);\n" +
+             "}";
+     private static final String FS =
+@@ -172,6 +177,7 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
+         uMvp = GLES20.glGetUniformLocation(prog, "uMvp");
+         uOff = GLES20.glGetUniformLocation(prog, "uOff");
+         uDay = GLES20.glGetUniformLocation(prog, "uDay");
++        uFullBright = GLES20.glGetUniformLocation(prog, "uFullBright");
+         uFog = GLES20.glGetUniformLocation(prog, "uFog");
+         uFogRange = GLES20.glGetUniformLocation(prog, "uFogRange");
+         uAlphaRef = GLES20.glGetUniformLocation(prog, "uAlphaRef");
+@@ -252,9 +258,11 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
+         GLES20.glDepthFunc(GLES20.GL_LEQUAL);
+         GLES20.glEnable(GLES20.GL_CULL_FACE);
+         GLES20.glCullFace(GLES20.GL_BACK);
++        boolean bright = fullBright || (Hub.config != null && Hub.config.fullBright);
+         GLES20.glUseProgram(prog);
+         GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0);
+         GLES20.glUniform1f(uDay, day);
++        GLES20.glUniform1f(uFullBright, bright ? 1f : 0f);
+         GLES20.glUniform3f(uFog, sr, sg, sb);
+         GLES20.glUniform2f(uFogRange, far * 0.72f, far);
+         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+@@ -294,10 +302,10 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
+         GLES20.glDisableVertexAttribArray(aLight);
+ 
+         pickTarget(fx, fy, fz);
+-        drawEntities(day, sr, sg, sb, far);
++        drawEntities(day, bright, sr, sg, sb, far);
+         drawCracks(a);
+         drawOutline();
+-        drawHand(a, day, aspect);
++        drawHand(a, day, bright, aspect);
+     }
+ 
+     private double dist2(Section s) {
+@@ -739,7 +747,7 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
+     }
+ 
+     /** Players and mobs with their real models (boxes while a model downloads), plus name tag positions. */
+-    private void drawEntities(float day, float sr, float sg, float sb, float far) {
++    private void drawEntities(float day, boolean bright, float sr, float sg, float sb, float far) {
+         List<World.Dot> dots = World.snapshot(null);
+         List<Object[]> tags = new ArrayList<Object[]>();
+         double px = World.selfX, py = World.selfY, pz = World.selfZ;
+@@ -773,7 +781,7 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
+             int[] g = modelGl(m);
+             int l = MapData.lightAt((int) Math.floor(px + d.dx), (int) Math.floor(py + d.dy + 0.5), (int) Math.floor(pz + d.dz));
+             if (l < 0) l = 0xF0;
+-            GameLight.color(l >> 4, l & 15, day, lc);
++            GameLight.color(l >> 4, l & 15, day, bright, lc);
+             GLES20.glUniform3f(euLight, lc[0], lc[1], lc[2]);
+             GLES20.glUniform4f(euTint, 1f, 1f, 1f, d == targetEntity ? 0.18f : 0f);
+             double a = Math.toRadians(d.yaw + 180);
+@@ -822,7 +830,7 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
+         List<World.Dot> items = new ArrayList<World.Dot>(), others = new ArrayList<World.Dot>();
+         for (World.Dot d : boxes) (d.kind == 'i' ? items : others).add(d);
+         if (!items.isEmpty()) others.addAll(drawItems(items));
+-        if (!others.isEmpty()) drawBoxes(others, day);
++        if (!others.isEmpty()) drawBoxes(others, day, bright);
+     }
+ 
+     private GameIcons icons;
+@@ -920,7 +928,7 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
+     }
+ 
+     /** Entities without a model yet (and items not known yet): shaded boxes. */
+-    private void drawBoxes(List<World.Dot> dots, float day) {
++    private void drawBoxes(List<World.Dot> dots, float day, boolean bright) {
+         GLES20.glUseProgram(lineProg);
+         GLES20.glUniformMatrix4fv(lMvp, 1, false, mvp, 0);
+         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+@@ -935,7 +943,7 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
+             GLES20.glUniform3f(lOff, (float) (px + d.dx - camX), (float) (py + d.dy - camY) + bob, (float) (pz + d.dz - camZ));
+             int l = MapData.lightAt((int) Math.floor(px + d.dx), (int) Math.floor(py + d.dy + 0.5), (int) Math.floor(pz + d.dz));
+             if (l < 0) l = 0xF0;
+-            GameLight.color(l >> 4, l & 15, day, lc);
++            GameLight.color(l >> 4, l & 15, day, bright, lc);
+             float[] shade = {1f, 0.5f, 0.8f, 0.8f, 0.6f, 0.6f};
+             for (int f = 0; f < 6; f++) {
+                 float[][] c = GameMesher.cornersOf(f, new float[]{-w / 2, 0, -w / 2, w / 2, h, w / 2});
+@@ -973,7 +981,7 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
+         if (now - swingAt > 250) swingAt = now;
+     }
+ 
+-    private void drawHand(GameAssetStore.Loaded a, float day, float aspect) {
++    private void drawHand(GameAssetStore.Loaded a, float day, boolean bright, float aspect) {
+         if (icons == null || iconsFor != a) {
+             icons = new GameIcons(a.files, a.atlas);
+             iconsFor = a;
+@@ -1051,6 +1059,7 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
+         GLES20.glUniform3f(uOff, 0, 0, 0);
+         GLES20.glUniform2f(uFogRange, 1e6f, 2e6f);
+         GLES20.glUniform1f(uDay, day);
++        GLES20.glUniform1f(uFullBright, bright ? 1f : 0f);
+         GLES20.glUniform1f(uAlphaRef, 0.5f);
+         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId);
+         GLES20.glDisable(GLES20.GL_CULL_FACE);
+@@ -1134,6 +1143,7 @@ final class GameRenderer implements GLSurfaceView.Renderer, MapData.Changes {
+         GLES20.glUniform1f(uAlphaRef, 0.01f);
+         GLES20.glUniform2f(uFogRange, 1e6f, 2e6f);
+         GLES20.glUniform1f(uDay, 1f);
++        GLES20.glUniform1f(uFullBright, 0f);
+         GLES20.glEnableVertexAttribArray(aPos);
+         GLES20.glEnableVertexAttribArray(aUv);
+         GLES20.glEnableVertexAttribArray(aCol);
 diff --git a/app/src/main/java/app/afkbot/MainActivity.java b/app/src/main/java/app/afkbot/MainActivity.java
-index 36b6bad..e64a663 100644
+index 36b6bad..648115f 100644
 --- a/app/src/main/java/app/afkbot/MainActivity.java
 +++ b/app/src/main/java/app/afkbot/MainActivity.java
 @@ -1039,22 +1039,19 @@ public class MainActivity extends Activity implements Hub.Listener {
@@ -945,6 +1156,18 @@ index 36b6bad..e64a663 100644
                  b.inForward = Math.abs(ky) < 0.15f ? 0 : -ky;
                  b.inStrafe = Math.abs(kx) < 0.15f ? 0 : -kx;
              }
+@@ -1832,6 +1828,11 @@ public class MainActivity extends Activity implements Hub.Listener {
+                 cfg.autoReconnect = v;
+             }
+         });
++        module(col, "Full Bright", "See clearly in caves, dark rooms, and at night without torches in Play mode.", cfg.fullBright, new Toggle() {
++            public void set(boolean v) {
++                cfg.fullBright = v;
++            }
++        });
+ 
+         LinearLayout fr = card(col);
+         fr.addView(text("Friends", 16, TEXT, true));
 diff --git a/app/src/main/java/app/afkbot/ModNav.java b/app/src/main/java/app/afkbot/ModNav.java
 index b77d3da..07dc3c2 100644
 --- a/app/src/main/java/app/afkbot/ModNav.java
@@ -995,11 +1218,31 @@ index b77d3da..07dc3c2 100644
      /** Stuck: no closer to where this step is headed for three seconds (five in water). */
      private void checkStuck(Body b, double tx, double ty, double tz) {
          double ex = b.x() - tx, ey = b.y() - ty, ez = b.z() - tz;
+diff --git a/app/src/main/java/app/afkbot/Settings.java b/app/src/main/java/app/afkbot/Settings.java
+index dac1734..fb1dccf 100644
+--- a/app/src/main/java/app/afkbot/Settings.java
++++ b/app/src/main/java/app/afkbot/Settings.java
+@@ -49,6 +49,7 @@ final class Settings {
+         c.friends = p.getString("friends", "");
+         c.minimap = p.getBoolean("minimap", true);
+         c.viewDistance = p.getInt("viewDistance", 6);
++        c.fullBright = p.getBoolean("fullBright", false);
+         return c;
+     }
+ 
+@@ -75,6 +76,7 @@ final class Settings {
+                 .putString("friends", c.friends)
+                 .putBoolean("minimap", c.minimap)
+                 .putInt("viewDistance", c.viewDistance)
++                .putBoolean("fullBright", c.fullBright)
+                 .apply();
+     }
+ }
 diff --git a/desktop/src/app/afkbot/MovementTest.java b/desktop/src/app/afkbot/MovementTest.java
-index 89f133a..e5ab532 100644
+index 89f133a..08de7ff 100644
 --- a/desktop/src/app/afkbot/MovementTest.java
 +++ b/desktop/src/app/afkbot/MovementTest.java
-@@ -115,7 +115,58 @@ public final class MovementTest {
+@@ -115,7 +115,65 @@ public final class MovementTest {
                          && !doorGoalActiveField.getBoolean(cancelBot)
                          && !cancelBot.doorTraversalActive());
  
@@ -1055,7 +1298,14 @@ index 89f133a..e5ab532 100644
 +        check("Vanilla drop-back sweep drops player into air past thin lip instead of hovering grounded",
 +                pitDrop[4] == 0.0 && Math.abs(pitDrop[1] - (-0.0784)) < 1e-6);
 +
-+        int total = 19;
++        float[] darkLight = new float[3];
++        float[] fullLight = new float[3];
++        GameLight.color(0, 0, 0f, false, darkLight);
++        GameLight.color(0, 0, 0f, true, fullLight);
++        check("GameLight.color returns ambient dark (~0.04) normally and (1,1,1) when Full Bright is enabled",
++                darkLight[0] < 0.1f && fullLight[0] == 1f && fullLight[1] == 1f && fullLight[2] == 1f);
++
++        int total = 20;
          System.out.println("DONE: " + passed + " passed, " + (total - passed) + " failed");
          if (passed != total) System.exit(1);
          System.exit(0);
