@@ -120,7 +120,53 @@ public final class MovementTest {
                         && ModNav.shouldJumpStep(64.5, 65, 64, false, true, true, true)
                         && ModNav.shouldJumpStep(64.0, 65, 64, false, true, true, false)
                         && !ModNav.shouldJumpStep(64.5, 65, 64, false, false, true, true));
-        int total = 15;
+
+        Bot.Config playCfg = new Bot.Config();
+        playCfg.minimap = false;
+        playCfg.view3d = false;
+        boolean prevOpen = GameState.open;
+        GameState.open = false;
+        boolean chunksClosed = playCfg.wantChunks();
+        GameState.open = true;
+        boolean chunksOpen = playCfg.wantChunks();
+        GameState.open = prevOpen;
+        check("Play mode requests chunk batches even when minimap and 3D preview are off",
+                !chunksClosed && chunksOpen);
+
+        Bot.BoxLookup slabAndStair = new Bot.BoxLookup() {
+            @Override
+            public float[][] at(int bx, int by, int bz) {
+                if (by == 63) return new float[][]{{0, 0, 0, 1, 1, 1}};
+                if (by == 64 && bx == 2 && bz == 1) return new float[][]{{0, 0, 0, 1, 0.5f, 1}}; // bottom slab
+                if (by == 64 && bx == 3 && bz == 1) return new float[][]{{0, 0, 0, 1, 0.5f, 1}, {0.5f, 0.5f, 0, 1, 1, 1}}; // stairs
+                if (by == 64 && bx == 5 && bz == 1) return new float[][]{{0.0625f, 0, 0.0625f, 0.9375f, 0.875f, 0.9375f}}; // chest
+                return Shapes.NONE;
+            }
+        };
+        double[] slabStep = Bot.collideStepWith(slabAndStair, 1.5, 64.0, 1.5, 1.8f, true, 0.3, -0.0784, 0.0);
+        check("Bot steps cleanly onto a bottom slab (0.5) and stays grounded",
+                Math.abs(slabStep[0] - 0.3) < 1e-6 && Math.abs(slabStep[1] - 0.5) < 1e-6 && slabStep[4] == 1.0);
+
+        double[] dropOff = Bot.collideStepWith(slabAndStair, 1.5, 64.0, 1.5, 1.8f, true, 0.3, -0.0784, 0.0);
+        double[] onTopStair = Bot.collideStepWith(slabAndStair, 3.0, 64.5, 1.5, 1.8f, true, 0.3, -0.0784, 0.0);
+        check("Bot steps from bottom half of stair (64.5) onto upper half (65.0) cleanly",
+                Math.abs(dropOff[1] - 0.5) < 1e-6
+                        && Math.abs(onTopStair[0] - 0.3) < 1e-6
+                        && Math.abs(onTopStair[1] - 0.5) < 1e-6
+                        && onTopStair[4] == 1.0);
+
+        double[] pitDrop = Bot.collideStepWith(new Bot.BoxLookup() {
+            @Override
+            public float[][] at(int bx, int by, int bz) {
+                if (bx == 1 && by == 63 && bz == 1) return new float[][]{{0, 0, 0, 1, 1, 1}};
+                if (bx == 2 && by == 64 && bz == 1) return new float[][]{{0, 0, 0, 0.25f, 0.5f, 1}};
+                return Shapes.NONE;
+            }
+        }, 1.65, 64.0, 1.5, 1.8f, true, 0.8, -0.0784, 0.0);
+        check("Vanilla drop-back sweep drops player into air past thin lip instead of hovering grounded",
+                pitDrop[4] == 0.0 && Math.abs(pitDrop[1] - (-0.0784)) < 1e-6);
+
+        int total = 19;
         System.out.println("DONE: " + passed + " passed, " + (total - passed) + " failed");
         if (passed != total) System.exit(1);
         System.exit(0);

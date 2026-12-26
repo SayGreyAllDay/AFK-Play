@@ -92,7 +92,7 @@ export function PhysicsCheckView() {
   );
 
   const v725PassCount = visible.filter((s) => s.brokenPassed).length;
-  const v726PassCount = visible.filter((s) => s.patchedPassed).length;
+  const v728PassCount = visible.filter((s) => s.patchedPassed).length;
 
   return (
     <div className="space-y-6">
@@ -100,8 +100,7 @@ export function PhysicsCheckView() {
         <div className="space-y-1.5">
           <h1 className="text-2xl font-semibold tracking-tight text-slate-50">Physics Check</h1>
           <p className="text-sm text-slate-400">
-            Deterministic comparison of v7.25 (dashed crimson) against v7.26 (solid sky) across mobility fixes and
-            earlier water/door checks.
+            Deterministic comparison of v7.25 (dashed crimson) against v7.28 (solid sky) across mobility, chunk sync, and door fixes.
           </p>
         </div>
 
@@ -134,7 +133,7 @@ export function PhysicsCheckView() {
               <th className="py-2.5 px-4 font-medium">Scenario</th>
               <th className="py-2.5 px-3 font-medium">Group</th>
               <th className="py-2.5 px-3 font-medium text-right">v7.25 ({v725PassCount}/{visible.length})</th>
-              <th className="py-2.5 px-4 font-medium text-right">v7.26 ({v726PassCount}/{visible.length})</th>
+              <th className="py-2.5 px-4 font-medium text-right">v7.28 ({v728PassCount}/{visible.length})</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800/70">
@@ -167,7 +166,7 @@ export function PhysicsCheckView() {
                 <p className="text-xs text-slate-400">{scenario.axisLabel}</p>
               </div>
               <span className="font-mono text-[11px] text-emerald-300 shrink-0 tabular-nums">
-                v7.26 {scenario.patchedPassed ? 'PASS' : 'FAIL'}
+                v7.28 {scenario.patchedPassed ? 'PASS' : 'FAIL'}
               </span>
             </div>
 
@@ -178,7 +177,7 @@ export function PhysicsCheckView() {
                 <span className="font-mono font-semibold">v7.25:</span> {scenario.brokenOutcome}
               </div>
               <div className="text-sky-200">
-                <span className="font-mono font-semibold">v7.26:</span> {scenario.patchedOutcome}
+                <span className="font-mono font-semibold">v7.28:</span> {scenario.patchedOutcome}
               </div>
             </div>
           </article>

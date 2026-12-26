@@ -42,6 +42,6 @@ jobs:
         run: |
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest AFKBot.apk \
-            --title "AFK Bot (v7.27 latest build)" \
-            --notes "Isolated Play-mode door traversal (v7.27): completely disconnects screen stick, jump, sneak, look, and tap controls while goThroughDoor runs (only STOP DOOR cancels), holds still while waiting for iron doors to open, tolerates tiny stair corrections without cancelling, widens doorway centerline clearance, allows jumping onto raised door sills when blocked, and cleanly restores touch control on exit. Includes all v7.26 slab/stair/chest/solid physics fixes. Built from ${GITHUB_SHA::7}." \
+            --title "AFK Bot (v7.28 latest build)" \
+            --notes "Complete Play-mode mobility & reliable door traversal fix (v7.28): enables chunk batch acks whenever Play mode is open (GameState.open) and prevents reloadTerrain() from unloading immediate neighbor chunks, snapshots manual inputs atomically per tick to stop UI-thread packet desyncs, adds vanilla Entity.collide downward drop-back sweep + exact double step heights for slabs/stairs/chests/solid blocks, restores proven ModNav doorway centering/clearance, and enforces bounded retries + total timeout on door traversal so GO DOOR can never freeze controls. Built from ${GITHUB_SHA::7}." \
             --target "$GITHUB_SHA"

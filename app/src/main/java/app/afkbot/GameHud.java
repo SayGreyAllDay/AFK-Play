@@ -840,8 +840,7 @@ final class GameHud extends View {
                 }
                 break;
             case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_POINTER_UP:
-            case MotionEvent.ACTION_CANCEL: {
+            case MotionEvent.ACTION_POINTER_UP: {
                 String btn = pressed.remove(id);
                 if (btn != null) press(btn, false, b);
                 if (id == stickId) {
@@ -857,10 +856,13 @@ final class GameHud extends View {
                     lookId = -1;
                     boolean still = Math.abs(e.getX(i) - lookDownX) + Math.abs(e.getY(i) - lookDownY) < 14 * dp;
                     if (holding) stopHold(b);
-                    else if (still && System.currentTimeMillis() - lookDownAt < 300 && act != MotionEvent.ACTION_CANCEL) tap(b);
+                    else if (still && System.currentTimeMillis() - lookDownAt < 300) tap(b);
                 }
                 break;
             }
+            case MotionEvent.ACTION_CANCEL:
+                clearTouchInputs(doorLocked ? null : b);
+                break;
         }
         return true;
     }

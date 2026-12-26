@@ -26,13 +26,13 @@ export function OverviewView({ onOpenLab, onOpenPatch }: OverviewViewProps) {
             {REPO_META.repoName} · commit {REPO_META.baseCommit} · v{REPO_META.baseVersion} → v{REPO_META.patchedVersion}
           </p>
           <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-slate-50 leading-tight">
-            Non-full block mobility fix for slabs, stairs, chests, and solid surfaces
+            Play-mode mobility, non-full block &amp; iron door fix (v{REPO_META.patchedVersion})
           </h1>
           <p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-2xl">
             Auditing <span className="font-mono text-slate-100">Bot.java</span>,{' '}
-            <span className="font-mono text-slate-100">ModNav.java</span>, and all 12 protocol shape tables identified
-            five concrete causes behind getting stuck, rubber-banding, or bonking low ceilings when stepping over bottom
-            slabs, stairs, chests, and solid edges.
+            <span className="font-mono text-slate-100">ModNav.java</span>,{' '}
+            <span className="font-mono text-slate-100">GameHud.java</span>, and all 12 protocol shape tables resolved{' '}
+            {ROOT_CAUSES.length} root causes behind getting stuck on bottom slabs, stairs, chests, and solid blocks, as well as Play-mode iron door lockouts.
           </p>
           <div className="flex flex-wrap items-center gap-3 pt-1">
             <button
@@ -70,15 +70,15 @@ export function OverviewView({ onOpenLab, onOpenPatch }: OverviewViewProps) {
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm tabular-nums">
             <div>
               <dt className="text-xs text-slate-400">Verified defects fixed</dt>
-              <dd className="mt-0.5 text-lg font-semibold text-slate-50">5</dd>
+              <dd className="mt-0.5 text-lg font-semibold text-slate-50">{ROOT_CAUSES.length}</dd>
             </div>
             <div>
               <dt className="text-xs text-slate-400">Java files patched</dt>
-              <dd className="mt-0.5 text-lg font-semibold text-slate-50">3</dd>
+              <dd className="mt-0.5 text-lg font-semibold text-slate-50">{REPO_META.javaFilesPatched}</dd>
             </div>
             <div>
               <dt className="text-xs text-slate-400">Diff footprint</dt>
-              <dd className="mt-0.5 font-mono text-xs text-slate-200">+39 / -15 lines</dd>
+              <dd className="mt-0.5 font-mono text-xs text-slate-200">{REPO_META.diffSummary}</dd>
             </div>
             <div>
               <dt className="text-xs text-slate-400">Proto tables checked</dt>
@@ -89,8 +89,7 @@ export function OverviewView({ onOpenLab, onOpenPatch }: OverviewViewProps) {
             <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
             <p>
               No JDK is available in this environment, so <span className="font-mono">javac</span>, Android APK builds,
-              and live server checks could not run here. Run the desktop test commands below on your PC or CI after
-              applying the patch.
+              and live server checks run via GitHub Actions or your PC (<span className="font-mono">desktop/run.sh movement</span>).
             </p>
           </div>
         </div>
@@ -98,8 +97,10 @@ export function OverviewView({ onOpenLab, onOpenPatch }: OverviewViewProps) {
 
       <section className="space-y-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-lg font-semibold text-slate-100">Verified root causes in v7.25</h2>
-          <span className="text-xs text-slate-400">Click any lab shortcut to simulate v7.25 vs v7.26</span>
+          <h2 className="text-lg font-semibold text-slate-100">Verified root causes fixed for v{REPO_META.patchedVersion}</h2>
+          <span className="text-xs text-slate-400">
+            Click any lab shortcut to simulate v{REPO_META.baseVersion} vs v{REPO_META.patchedVersion}
+          </span>
         </div>
 
         <div className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-slate-900/50">
@@ -111,9 +112,11 @@ export function OverviewView({ onOpenLab, onOpenPatch }: OverviewViewProps) {
                   ? 'landing-step-skip'
                   : item.id === 'teleport-reset'
                     ? 'setback-reset'
-                    : item.id === 'modnav-jump'
+                    : item.id === 'modnav-jump' || item.id === 'door-alignment'
                       ? 'stairs-lintel'
-                      : 'shapes-missing';
+                      : item.id === 'shapes-diag'
+                        ? 'shapes-missing'
+                        : 'chest-row';
 
             return (
               <div key={item.id} className="p-5 space-y-3">
@@ -146,13 +149,13 @@ export function OverviewView({ onOpenLab, onOpenPatch }: OverviewViewProps) {
 
                 <div className="grid gap-3 md:grid-cols-2 pt-1">
                   <div className="rounded border border-rose-500/20 bg-slate-950/70 p-3 min-w-0">
-                    <div className="text-[11px] font-medium text-rose-300 mb-1.5">v7.25 (before)</div>
+                    <div className="text-[11px] font-medium text-rose-300 mb-1.5">Before (v{REPO_META.baseVersion})</div>
                     <pre className="font-mono text-[11px] leading-relaxed text-slate-300 whitespace-pre-wrap break-words">
                       {item.beforeCode}
                     </pre>
                   </div>
                   <div className="rounded border border-emerald-500/20 bg-slate-950/70 p-3 min-w-0">
-                    <div className="text-[11px] font-medium text-emerald-300 mb-1.5">v7.26 (patched)</div>
+                    <div className="text-[11px] font-medium text-emerald-300 mb-1.5">Patched (v{REPO_META.patchedVersion})</div>
                     <pre className="font-mono text-[11px] leading-relaxed text-slate-200 whitespace-pre-wrap break-words">
                       {item.afterCode}
                     </pre>

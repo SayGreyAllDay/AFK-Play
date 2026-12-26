@@ -17,7 +17,7 @@ interface InteractiveLabViewProps {
 
 export function InteractiveLabView({ initialScenarioId }: InteractiveLabViewProps) {
   const [scenarioId, setScenarioId] = useState(initialScenarioId ?? LAB_SCENARIOS[0].id);
-  const [version, setVersion] = useState<EngineVersion>('v726');
+  const [version, setVersion] = useState<EngineVersion>('v728');
   const [sneak, setSneak] = useState(false);
   const [sprint, setSprint] = useState(false);
   const [jump, setJump] = useState(false);
@@ -56,7 +56,7 @@ export function InteractiveLabView({ initialScenarioId }: InteractiveLabViewProp
     [spec, version, sneak, sprint, jump, shapesKnown, setbackAtTick],
   );
 
-  const otherVersion: EngineVersion = version === 'v726' ? 'v725' : 'v726';
+  const otherVersion: EngineVersion = version === 'v728' ? 'v725' : 'v728';
   const compareRecords = useMemo(
     () =>
       runScenario(spec, otherVersion, {
@@ -159,14 +159,14 @@ export function InteractiveLabView({ initialScenarioId }: InteractiveLabViewProp
           </button>
           <button
             type="button"
-            onClick={() => setVersion('v726')}
+            onClick={() => setVersion('v728')}
             className={`px-3 py-1.5 text-xs font-semibold rounded transition-colors whitespace-nowrap cursor-pointer ${
-              version === 'v726'
+              version === 'v728'
                 ? 'bg-sky-500/20 text-sky-200 border border-sky-500/40'
                 : 'text-slate-400 hover:text-slate-200 border border-transparent'
             }`}
           >
-            v7.26 (Patched)
+            v7.28 (Patched)
           </button>
         </div>
       </div>
@@ -529,7 +529,7 @@ export function InteractiveLabView({ initialScenarioId }: InteractiveLabViewProp
 
           <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-4 space-y-2 text-xs leading-relaxed">
             <div className={version === 'v725' ? 'text-rose-300 font-semibold' : 'text-emerald-300 font-semibold'}>
-              {version === 'v725' ? 'Why v7.25 struggles' : 'What v7.26 changes'}
+              {version === 'v725' ? 'Why v7.25 struggles' : 'What v7.28 fixes'}
             </div>
             <p className="text-slate-300">{version === 'v725' ? spec.bugHighlight : spec.fixHighlight}</p>
           </div>

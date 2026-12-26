@@ -124,6 +124,7 @@ public class GameActivity extends Activity implements GameHud.Host {
         if (hud != null) hud.clearTouchInputs(Hub.bot);
         Bot b = Hub.bot;
         if (b != null) { // let go of every key, so the player doesn't keep walking in the background
+            b.cancelDoorTraversal();
             b.inForward = b.inStrafe = 0;
             b.inJump = false;
             b.inSprint = false;
@@ -142,6 +143,7 @@ public class GameActivity extends Activity implements GameHud.Host {
         GameState.breaking.clear();
         Bot b = Hub.bot;
         if (b != null) {
+            b.cancelDoorTraversal();
             b.inForward = b.inStrafe = 0;
             b.inJump = b.inSprint = b.inSneak = false;
             b.manual = wasManual;

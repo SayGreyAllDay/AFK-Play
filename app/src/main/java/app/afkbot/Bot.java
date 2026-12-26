@@ -67,9 +67,9 @@ final class Bot {
         volatile boolean view3d = false;
         volatile int viewDistance = 6;
 
-        /** Chunks are only requested while something shows terrain. */
+        /** Chunks are requested whenever minimap, 3D preview, or Play mode shows terrain. */
         boolean wantChunks() {
-            return minimap || view3d;
+            return minimap || view3d || GameState.open;
         }
 
         float logoutHealth() {
@@ -144,6 +144,7 @@ final class Bot {
     private volatile boolean manualBeforeGoal;
     private volatile boolean doorRoute, doorWaiting, doorGoalActive, keepManualOnRelease;
     private int doorRetries;
+    private volatile long doorUntil;
     private final AtomicInteger doorSequence = new AtomicInteger();
     private int doorBlockX, doorBlockY, doorBlockZ;
     private volatile double doorGoalX, doorGoalY, doorGoalZ;
@@ -376,29 +377,32 @@ final class Bot {
         return offset >= 0 ? -1 : 1;
     }
 
-    /** Immediately releases automatic door traversal (including direct walkTo fallback) so manual steering is never trapped. */
-    synchronized void cancelDoorTraversal() {
-        if (!doorRoute && !doorWaiting && !doorGoalActive) return;
+    private synchronized void finishDoorState(String phase, String note) {
         int bx = doorBlockX, by = doorBlockY, bz = doorBlockZ;
+        boolean wasActive = doorRoute || doorWaiting || doorGoalActive;
         doorSequence.incrementAndGet();
         doorWaiting = false;
-        boolean hadRoute = doorRoute;
         doorRoute = false;
+        doorUntil = 0;
         if (doorGoalActive) {
             doorGoalActive = false;
             goalX = Double.NaN;
-            manual = manualBeforeGoal || GameState.open;
         }
         clearMovementKeys();
-        if (hadRoute && !modKeyControl) {
+        if (!modKeyControl) {
             keepManualOnRelease = false;
             modControl = false;
-            nav.clear();
-        } else if (!modKeyControl && modControl) {
-            modControl = false;
+            modHadControl = false;
             nav.clear();
         }
-        emitDoor("cancelled", bx, by, bz, "manual override");
+        manual = modControl || manualBeforeGoal || manualBeforeMod || GameState.open;
+        if (wasActive && phase != null) emitDoor(phase, bx, by, bz, note);
+    }
+
+    /** Immediately releases automatic door traversal (including direct walkTo fallback) so manual steering is never trapped. */
+    synchronized void cancelDoorTraversal() {
+        if (!doorRoute && !doorWaiting && !doorGoalActive) return;
+        finishDoorState("cancelled", "manual override");
     }
 
     /**
@@ -430,6 +434,9 @@ final class Bot {
                     }
                 }
         boolean open = "true".equals(Shapes.prop(st, "open"));
+        if (best == null && !open && !Shapes.id(st).startsWith("iron_") && reachToOutline(dx0, dy0, dz0) <= 4.5) {
+            best = new int[]{dx0, dy0, dz0, 1};
+        }
         if (best == null && !open) return "No button or lever within reach of this door - walk closer to the button";
         if (modControl && !doorRoute && !doorWaiting) return "A mod already has movement control";
         if (doorRoute || doorWaiting || doorGoalActive) cancelDoorTraversal();
@@ -457,6 +464,9 @@ final class Bot {
         doorRetries = 0;
         final ScheduledExecutorService t = ticker;
         if (t == null) return "Not connected";
+        final long now = System.currentTimeMillis();
+        final long openDeadline = now + (best != null && !open ? 1800 : 0);
+        final long retryAt = best != null && !open ? now + 500 : Long.MAX_VALUE;
         final int attempt;
         synchronized (this) {
             manualBeforeGoal = manual;
@@ -464,10 +474,8 @@ final class Bot {
             clearMovementKeys();
             attempt = doorSequence.incrementAndGet();
             doorWaiting = true;
+            doorUntil = openDeadline + 6000L;
         }
-        final long now = System.currentTimeMillis();
-        final long openDeadline = now + (best != null && !open ? 1800 : 0);
-        final long retryAt = best != null && !open ? now + 500 : Long.MAX_VALUE;
         emitDoor(best != null && !open ? "opening" : "entered", dx0, dy0, dz0, "");
         waitForDoor(dx0, dy0, dz0, best, attempt, retryAt, openDeadline);
         return best != null && !open ? "Pressing trigger and walking through..." : "Walking through...";
@@ -506,10 +514,11 @@ final class Bot {
                 }
                 doorWaiting = false;
                 if (!isOpen) {
-                    emitDoor("failed", x, y, z, "door did not open");
+                    finishDoorState("failed", "door did not open");
                     Hub.log("Door didn't open; movement was left under your control.");
                     return;
                 }
+                doorUntil = now + 6000L;
                 // Re-center goal away from the open door's 3/16-thick plate now that its open state is known.
                 double[] dc = ModWorld.openDoorCenter(x, y, z);
                 String facing = Shapes.prop(current, "facing");
@@ -529,6 +538,7 @@ final class Bot {
                     // Fallback: walk directly through the centered open gap without sprinting into the plate.
                     synchronized (Bot.this) {
                         doorGoalActive = true;
+                        doorUntil = System.currentTimeMillis() + 2600L;
                         walkTo(doorGoalX, doorGoalZ, 2600, false);
                     }
                     emitDoor("entered", x, y, z, "direct fallback");
@@ -584,6 +594,7 @@ final class Bot {
         doorRoute = false;
         doorWaiting = false;
         doorGoalActive = false;
+        doorUntil = 0;
         keepManualOnRelease = false;
         goalX = Double.NaN;
         modKeyControl = false;
@@ -889,6 +900,7 @@ final class Bot {
     void reloadTerrain() {
         final ScheduledExecutorService t = ticker;
         if (t == null || state != PLAY) return;
+        final int keep = Math.max(2, cfg.viewDistance);
         t.execute(new Runnable() {
             @Override
             public void run() {
@@ -896,10 +908,16 @@ final class Bot {
                     if (batchPending && id(Proto.P_S_CHUNK_BATCH_RECEIVED) >= 0)
                         send(new Buf(id(Proto.P_S_CHUNK_BATCH_RECEIVED)).f32(20f));
                     batchPending = false;
-                    int keep = cfg.viewDistance;
-                    cfg.viewDistance = 2;
-                    sendSettings(id(Proto.P_S_SETTINGS));
-                    cfg.viewDistance = keep;
+                    // Never drop to 2 chunks (which unloads immediate neighbors and turns them into solid walls);
+                    // nudge down by 1 only when render distance >= 4, then restore after 900ms.
+                    int restore = Math.max(keep, cfg.viewDistance);
+                    if (restore >= 4) {
+                        cfg.viewDistance = restore - 1;
+                        sendSettings(id(Proto.P_S_SETTINGS));
+                        cfg.viewDistance = restore;
+                    } else {
+                        sendSettings(id(Proto.P_S_SETTINGS));
+                    }
                 } catch (IOException ignored) {
                 }
             }
@@ -908,12 +926,15 @@ final class Bot {
             @Override
             public void run() {
                 try {
-                    if (state == PLAY) sendSettings(id(Proto.P_S_SETTINGS));
+                    if (state == PLAY) {
+                        cfg.viewDistance = Math.max(keep, cfg.viewDistance);
+                        sendSettings(id(Proto.P_S_SETTINGS));
+                    }
                     Hub.log("Reloading terrain around you...");
                 } catch (IOException ignored) {
                 }
             }
-        }, 1500, TimeUnit.MILLISECONDS);
+        }, 900, TimeUnit.MILLISECONDS);
     }
 
     /** Re-sends client settings (e.g. after the render distance was changed in the app). */
@@ -1103,6 +1124,7 @@ final class Bot {
             if (died) {
                 Hub.alert("You died", "Died at " + posText() + " - respawning");
                 Hub.log("You died - respawning automatically");
+                finishDoorState("cancelled", "died");
                 synchronized (this) {
                     respawnPending = true;
                 }
@@ -1230,6 +1252,7 @@ final class Bot {
             World.Ent e = World.get(eid);
             if (e != null && e.kind == 'p') checkPlayers();
         } else if (pid == id(Proto.P_C_RESPAWN)) {
+            finishDoorState("cancelled", "respawn");
             World.clearEntities(); // changed world
             nearestPlayer = -1;
             if (!legacy()) {
@@ -2478,36 +2501,14 @@ final class Bot {
                 fallDistanceM = 0;
                 sprintingM = false;
                 double corrDist = Math.sqrt((x - ox0) * (x - ox0) + (y - oy0) * (y - oy0) + (z - oz0) * (z - oz0));
-                if (doorRoute && corrDist < 0.35) {
-                    // Tiny stair/slab correction: keep the door route alive and re-plan from the server position.
+                if (doorRoute && corrDist < 0.35 && ++doorRetries <= 2 && System.currentTimeMillis() < doorUntil) {
+                    // Bounded stair/slab recovery: allow at most 2 minor corrections inside the door deadline.
                     int dSt = MapData.stateAt(doorBlockX, doorBlockY, doorBlockZ);
-                    if (dSt >= 0 && "true".equals(Shapes.prop(dSt, "open")) && startDoorRoute(doorBlockX, doorBlockY, doorBlockZ)) {
-                        // kept alive
-                    } else {
-                        doorSequence.incrementAndGet();
-                        doorRoute = false;
-                        if (!modKeyControl) {
-                            keepManualOnRelease = false;
-                            modControl = false;
-                            nav.clear();
-                        }
-                        clearMovementKeys();
+                    if (!(dSt >= 0 && "true".equals(Shapes.prop(dSt, "open")) && startDoorRoute(doorBlockX, doorBlockY, doorBlockZ))) {
+                        finishDoorState("failed", "route blocked");
                     }
                 } else if (doorRoute || doorWaiting || doorGoalActive) {
-                    doorSequence.incrementAndGet();
-                    doorWaiting = false;
-                    doorRoute = false;
-                    if (doorGoalActive) {
-                        doorGoalActive = false;
-                        goalX = Double.NaN;
-                        manual = manualBeforeGoal || GameState.open;
-                    }
-                    if (!modKeyControl) {
-                        keepManualOnRelease = false;
-                        modControl = false;
-                        nav.clear();
-                    }
-                    clearMovementKeys();
+                    finishDoorState("cancelled", "teleported");
                 }
             }
             if (first) nextJumpAt = System.currentTimeMillis() + 5000;
@@ -2565,10 +2566,16 @@ final class Bot {
     private void onTick() throws IOException {
         if (state != PLAY) return;
         boolean doAction = false, doMove = false, ground = true, detail, startJump = false;
+        boolean tickManual = false, tickJump = false, tickSneak = false, tickSprint = false, tickSprinting = false;
+        float tickForward = 0f, tickStrafe = 0f;
         synchronized (this) {
             if (!havePos || respawnPending) return;
             tick++;
             long now = System.currentTimeMillis();
+            if ((doorRoute || doorGoalActive || doorWaiting) && doorUntil > 0 && now > doorUntil) {
+                Hub.log("Door traversal timed out - movement returned to you.");
+                finishDoorState("failed", "timeout");
+            }
             if (!Double.isNaN(goalX)) {
                 // steer straight at the goal; stop when there or out of time
                 double gdx = goalX - x, gdz = goalZ - z;
@@ -2576,8 +2583,10 @@ final class Bot {
                     goalX = Double.NaN;
                     boolean wasDoorGoal = doorGoalActive;
                     doorGoalActive = false;
+                    doorUntil = 0;
                     clearMovementKeys();
                     manual = wasDoorGoal ? (manualBeforeGoal || GameState.open) : manualBeforeGoal;
+                    if (wasDoorGoal) emitDoor("done", doorBlockX, doorBlockY, doorBlockZ, "arrived");
                 } else {
                     lookYaw = (float) Math.toDegrees(Math.atan2(-gdx, gdz));
                     lookPitch = 0;
@@ -2601,26 +2610,19 @@ final class Bot {
                         int dState = MapData.stateAt(doorBlockX, doorBlockY, doorBlockZ);
                         boolean doorClosed = dState >= 0 && !"true".equals(Shapes.prop(dState, "open"));
                         double distToDoor = Math.hypot(x - (doorBlockX + 0.5), z - (doorBlockZ + 0.5));
-                        if (doorClosed && hCollideM && distToDoor < 1.2) {
+                        double distToGoal = Math.hypot(x - doorGoalX, z - doorGoalZ);
+                        if (doorClosed && distToGoal < 0.75) {
+                            finishDoorState("done", "arrived");
+                        } else if (doorClosed && ((hCollideM && distToDoor < 1.35) || (distToDoor > 0.6 && nav.remaining() >= 1))) {
                             Hub.log("Door closed before you got through - movement returned to you.");
-                            emitDoor("failed", doorBlockX, doorBlockY, doorBlockZ, "door closed");
-                            doorRoute = false;
-                            modControl = false;
-                            nav.clear();
+                            finishDoorState("failed", "door closed");
                         } else if (nav.takeStuck()) {
-                            if (++doorRetries > 1 || !startDoorRoute(doorBlockX, doorBlockY, doorBlockZ)) {
+                            if (++doorRetries > 2 || now >= doorUntil || !startDoorRoute(doorBlockX, doorBlockY, doorBlockZ)) {
                                 Hub.log("Door traversal stopped: the route is blocked. You can still steer manually.");
-                                emitDoor("failed", doorBlockX, doorBlockY, doorBlockZ, "route blocked");
-                                doorRoute = false;
-                                modControl = false;
-                                nav.clear();
+                                finishDoorState("failed", "route blocked");
                             }
                         } else if (nav.arrived()) {
-                            emitDoor("done", doorBlockX, doorBlockY, doorBlockZ, "arrived");
-                            doorRoute = false;
-                            modControl = false;
-                            nav.clear();
-                            clearMovementKeys();
+                            finishDoorState("done", "arrived");
                         }
                     }
                 }
@@ -2628,23 +2630,30 @@ final class Bot {
                 modHadControl = false;
                 manual = manualBeforeMod || GameState.open; // back to you (driving in Play, or not at all)
                 if (!keepManualOnRelease) {
-                    inForward = inStrafe = 0;
-                    inJump = inSprint = inSneak = false;
+                    clearMovementKeys();
                 }
                 keepManualOnRelease = false;
                 modKeyControl = false;
+            } else if (doorRoute) {
+                finishDoorState("cancelled", "interrupted");
             }
             if (doorWaiting && !modControl && Double.isNaN(goalX)) {
                 // Hold completely still while waiting for the iron door to open so screen/stair drift cannot pull you off the doorway.
                 clearMovementKeys();
                 jumping = false;
-                ground = physicsStep(false);
+                ground = physicsStep(false, 0f, 0f, false, false, false);
                 groundY = y;
                 doMove = true;
                 nextJumpAt = now + nextAfkDelaySeconds() * 1000L;
             } else if (manual) {
                 jumping = false;
-                ground = physicsStep();
+                // Snapshot UI-mutated keys once per tick so physicsStep, PLAYER_INPUT, and ENTITY_ACTION never disagree.
+                tickForward = inForward;
+                tickStrafe = inStrafe;
+                tickJump = inJump;
+                tickSneak = inSneak;
+                tickSprint = inSprint;
+                ground = physicsStep(true, tickForward, tickStrafe, tickJump, tickSneak, tickSprint);
                 driveDiag(now);
                 groundY = y;
                 doMove = true;
@@ -2681,10 +2690,12 @@ final class Bot {
                 // standing still: keep simulating like a real client, so onGround and the downward velocity are
                 // already right when you start walking (and you fall if the block under you goes away)
                 double px = x, py = y, pz = z;
-                ground = physicsStep(false);
+                ground = physicsStep(false, 0f, 0f, false, false, false);
                 groundY = y;
                 if (Math.abs(x - px) + Math.abs(y - py) + Math.abs(z - pz) > 1e-6 || tick % 20 == 0) doMove = true;
             }
+            tickManual = manual;
+            tickSprinting = sprintingM;
             detail = tick % 10 == 0;
             World.selfX = x;
             World.selfY = groundY;
@@ -2693,25 +2704,25 @@ final class Bot {
         }
         // Vanilla order each tick: held keys (player_input), then sprint/sneak state, then the move itself.
         // Anticheats check each move against the keys they already know about, so the move must come last.
-        if (manual) {
-            sendInputs(true);
-            if (inSneak != wasSneak) {
-                wasSneak = inSneak;
-                if (proto < 768) setSneak(inSneak);
+        if (tickManual) {
+            sendInputs(true, tickForward, tickStrafe, tickJump, tickSneak, tickSprint);
+            if (tickSneak != wasSneak) {
+                wasSneak = tickSneak;
+                if (proto < 768) setSneak(tickSneak);
                 else if (proto < 771 && id(Proto.P_S_ENTITY_ACTION) >= 0 && selfEntityId != Integer.MIN_VALUE)
-                    send(new Buf(id(Proto.P_S_ENTITY_ACTION)).varInt(selfEntityId).varInt(inSneak ? 0 : 1).varInt(0));
+                    send(new Buf(id(Proto.P_S_ENTITY_ACTION)).varInt(selfEntityId).varInt(tickSneak ? 0 : 1).varInt(0));
                 sneakTicks = 0;
             }
-            if (sprintingM != wasSprint && id(Proto.P_S_ENTITY_ACTION) >= 0 && selfEntityId != Integer.MIN_VALUE) {
-                wasSprint = sprintingM; // the sprint itself (it stops when hungry or against a wall), not the key
-                int act = proto >= 771 ? (sprintingM ? 1 : 2) : (sprintingM ? 3 : 4);
+            if (tickSprinting != wasSprint && id(Proto.P_S_ENTITY_ACTION) >= 0 && selfEntityId != Integer.MIN_VALUE) {
+                wasSprint = tickSprinting; // the sprint itself (it stops when hungry or against a wall), not the key
+                int act = proto >= 771 ? (tickSprinting ? 1 : 2) : (tickSprinting ? 3 : 4);
                 send(new Buf(id(Proto.P_S_ENTITY_ACTION)).varInt(selfEntityId).varInt(act).varInt(0));
             }
         } else if (wasSneak || wasSprint || lastInputFlags > 0) {
             if (wasSneak) setSneak(false);
             if (wasSprint && id(Proto.P_S_ENTITY_ACTION) >= 0 && selfEntityId != Integer.MIN_VALUE)
                 send(new Buf(id(Proto.P_S_ENTITY_ACTION)).varInt(selfEntityId).varInt(proto >= 771 ? 2 : 4).varInt(0));
-            sendInputs(false);
+            sendInputs(false, 0f, 0f, false, false, false);
             wasSneak = false;
             wasSprint = false;
             sprintingM = false;
@@ -2720,12 +2731,12 @@ final class Bot {
             if (cfg.afkSwing) send(new Buf(id(Proto.P_S_SWING)).varInt(0));
             if (cfg.afkSneak) setSneak(true);
             sendMove(true, true, true);
-        } else if (doMove && manual) {
+        } else if (doMove && tickManual) {
             sendMove(true, true, ground);
         } else if (doMove) {
             sendMove(true, false, ground);
         }
-        if (sneakTicks > 0 && --sneakTicks == 0 && !manual) setSneak(false);
+        if (sneakTicks > 0 && --sneakTicks == 0 && !tickManual) setSneak(false);
         modActions(); // what mods did this tick goes after the move, as a real client's clicks would
         // 1.21.2+ clients end every tick with this packet; anticheats use it to line up movement
         if (proto >= 768 && id(Proto.P_S_TICK_END) >= 0) send(new Buf(id(Proto.P_S_TICK_END)));
@@ -2751,13 +2762,8 @@ final class Bot {
     private boolean crouchPose;
     private double fallDistanceM;
 
-    /** One 50 ms tick of walking physics. Must hold the lock. Returns onGround. */
-    private boolean physicsStep() {
-        return physicsStep(true);
-    }
-
     /** drive=false: a tick with no keys held (a real client keeps simulating while you stand still). */
-    private boolean physicsStep(boolean drive) {
+    private boolean physicsStep(boolean drive, float fIn, float sIn, boolean jIn, boolean snIn, boolean spIn) {
         // like vanilla, don't simulate until the chunk you're in has arrived (unloaded blocks count as solid,
         // and you'd be standing inside one)
         if (!MapData.loaded((int) Math.floor(x), (int) Math.floor(z))) return onGroundM;
@@ -2765,10 +2771,10 @@ final class Bot {
             yaw = lookYaw;
             pitch = Math.max(-90, Math.min(90, lookPitch));
         }
-        boolean inSneak = drive && this.inSneak, inSprint = drive && this.inSprint, inJump = drive && this.inJump;
+        boolean inSneak = drive && snIn, inSprint = drive && spIn, inJump = drive && jIn;
         // keys are either pressed or not (like WASD); the client then scales input by 0.98
-        float f = !drive ? 0 : inForward > 0.3f ? 1 : inForward < -0.3f ? -1 : 0;
-        float s = !drive ? 0 : inStrafe > 0.3f ? 1 : inStrafe < -0.3f ? -1 : 0;
+        float f = !drive ? 0 : fIn > 0.3f ? 1 : fIn < -0.3f ? -1 : 0;
+        float s = !drive ? 0 : sIn > 0.3f ? 1 : sIn < -0.3f ? -1 : 0;
         // the game slows you while in the crouching pose (which follows the key a tick later), not while the key is down
         if (crouchPose && drive) {
             f *= 0.3f;
@@ -3158,6 +3164,17 @@ final class Bot {
         return "below=" + (below.isEmpty() ? "?" : below) + " feet=" + (feet.isEmpty() ? "air" : feet) + " head=" + (head.isEmpty() ? "air" : head);
     }
 
+    interface BoxLookup {
+        float[][] at(int bx, int by, int bz);
+    }
+
+    private static final BoxLookup MAP_BOXES = new BoxLookup() {
+        @Override
+        public float[][] at(int bx, int by, int bz) {
+            return boxesAt(bx, by, bz);
+        }
+    };
+
     /** Collision boxes of the block at a position (unloaded chunks count as solid so you never walk into the void). */
     private static float[][] boxesAt(int bx, int by, int bz) {
         int st = MapData.stateAt(bx, by, bz);
@@ -3179,9 +3196,9 @@ final class Bot {
     }
 
     /**
-     * Moves with collision exactly like vanilla Entity.move/collide: Y first, then the larger of X/Z last; if a wall
-     * stops us and we were on the ground before this move (or landed during it), try each step height up to 0.6
-     * that a nearby block's top offers, lowest first, and keep the first one that gets us further sideways.
+     * Moves with collision like vanilla Entity.move/collide: Y first, then the larger of X/Z last; if a wall stops us
+     * and we were on the ground before this move (or landed during it), try each step height up to 0.6 that a nearby
+     * block's top offers, lowest first, sweep down onto the landing surface, and keep the furthest horizontal result.
      */
     private void move(double dx, double dy, double dz) {
         if (sneakingMove) {
@@ -3189,103 +3206,115 @@ final class Bot {
             dx = bo[0];
             dz = bo[1];
         }
-        boolean wasGround = onGroundM;
-        double[] r = collideFrom(x, y, z, dx, dy, dz);
-        boolean vColl = r[1] != dy;
-        if ((r[0] != dx || r[2] != dz) && (wasGround || vColl && dy < 0)) {
-            double baseY = vColl ? y + r[1] : y; // start from where we landed if we hit the ground this tick
-            double bestDistSq = r[0] * r[0] + r[2] * r[2];
-            double[] best = r;
-            float skip = vColl ? 0.0f : (float) r[1];
-            for (float h : stepHeights(x, baseY, z, dx, dz, vColl, skip)) {
-                double[] t = collideFrom(x, baseY, z, dx, h, dz);
-                double tSq = t[0] * t[0] + t[2] * t[2];
-                if (tSq > bestDistSq + 1e-10) {
-                    bestDistSq = tSq;
-                    best = new double[]{t[0], t[1] + (baseY - y), t[2]};
-                    if (t[0] == dx && t[2] == dz) break;
-                }
-            }
-            r = best;
-        }
-        x += r[0];
-        y += r[1];
-        z += r[2];
-        boolean hx = Math.abs(r[0] - dx) >= 1.0E-5, hz = Math.abs(r[2] - dz) >= 1.0E-5; // Mth.equal
-        vColl = r[1] != dy;
-        onGroundM = vColl && dy < 0;
+        double[] res = collideStepWith(MAP_BOXES, x, y, z, hNow, onGroundM, dx, dy, dz);
+        double rx = res[0], ry = res[1], rz = res[2];
+        x += rx;
+        y += ry;
+        z += rz;
+        boolean hx = Math.abs(rx - dx) >= 1.0E-5, hz = Math.abs(rz - dz) >= 1.0E-5; // Mth.equal
+        boolean vColl = res[3] != 0.0;
+        onGroundM = res[4] != 0.0;
         if (onGroundM) fallDistanceM = 0;
-        else if (r[1] < 0) fallDistanceM -= r[1];
+        else if (ry < 0) fallDistanceM -= ry;
         hCollideM = hx || hz;
-        minorHCollideM = hCollideM && minorCollision(r[0], r[2]);
+        minorHCollideM = hCollideM && minorCollision(rx, rz);
         if (hx) vxM = 0;
         if (hz) vzM = 0;
         if (vColl) vyM = 0;
     }
 
+    /**
+     * Pure vanilla step-up + drop-back collision solver; returns {dxOut, dyOut, dzOut, vColl, onGround}.
+     */
+    static double[] collideStepWith(BoxLookup boxes, double px, double py, double pz, double hNow, boolean wasGround,
+                                    double dx, double dy, double dz) {
+        double[] r = collideFrom(boxes, px, py, pz, hNow, dx, dy, dz);
+        boolean vColl = r[1] != dy;
+        boolean stepped = false, dropCollided = false;
+        if ((r[0] != dx || r[2] != dz) && (wasGround || vColl && dy < 0)) {
+            double baseY = vColl ? py + r[1] : py; // start from where we landed if we hit the ground this tick
+            double bestDistSq = r[0] * r[0] + r[2] * r[2];
+            double[] best = r;
+            double skip = vColl ? 0.0 : r[1];
+            for (double h : stepHeights(boxes, px, baseY, pz, hNow, dx, dz, vColl, skip)) {
+                double[] t = collideFrom(boxes, px, baseY, pz, hNow, dx, h, dz);
+                double dropTarget = -t[1] + dy;
+                double drop = sweepFrom(boxes, px + t[0], baseY + t[1], pz + t[2], hNow, 1, dropTarget);
+                double finalTy = t[1] + drop;
+                double tSq = t[0] * t[0] + t[2] * t[2];
+                if (tSq > bestDistSq + 1e-10) {
+                    bestDistSq = tSq;
+                    best = new double[]{t[0], finalTy + (baseY - py), t[2]};
+                    stepped = true;
+                    dropCollided = Math.abs(drop - dropTarget) >= 1.0E-9;
+                    if (Math.abs(t[0] - dx) < 1e-9 && Math.abs(t[2] - dz) < 1e-9) break;
+                }
+            }
+            r = best;
+        }
+        vColl = r[1] != dy;
+        boolean onGround = dy < 0 && (stepped ? dropCollided : vColl);
+        return new double[]{r[0], r[1], r[2], vColl ? 1.0 : 0.0, onGround ? 1.0 : 0.0};
+    }
+
     /** Movement allowed from a box at (ox, oy, oz): Y, then X and Z (vanilla moves the bigger of X/Z last). */
-    private double[] collideFrom(double ox, double oy, double oz, double dx, double dy, double dz) {
-        double ry = sweepFrom(ox, oy, oz, 1, dy);
+    private static double[] collideFrom(BoxLookup boxes, double ox, double oy, double oz, double hNow, double dx, double dy, double dz) {
+        double ry = sweepFrom(boxes, ox, oy, oz, hNow, 1, dy);
         oy += ry;
         double rx, rz;
         if (Math.abs(dx) < Math.abs(dz)) {
-            rz = sweepFrom(ox, oy, oz, 2, dz);
-            rx = sweepFrom(ox, oy, oz + rz, 0, dx);
+            rz = sweepFrom(boxes, ox, oy, oz, hNow, 2, dz);
+            rx = sweepFrom(boxes, ox, oy, oz + rz, hNow, 0, dx);
         } else {
-            rx = sweepFrom(ox, oy, oz, 0, dx);
-            rz = sweepFrom(ox + rx, oy, oz, 2, dz);
+            rx = sweepFrom(boxes, ox, oy, oz, hNow, 0, dx);
+            rz = sweepFrom(boxes, ox + rx, oy, oz, hNow, 2, dz);
         }
         return new double[]{rx, ry, rz};
     }
 
-    /** Candidate step-up heights (vanilla collectCandidateStepUpHeights): tops/bottoms of nearby boxes, 0..0.6, sorted. */
-    private float[] stepHeights(double ox, double oy, double oz, double dx, double dz, boolean vColl, float skip) {
+    /** Candidate step-up heights using exact double arithmetic (prevents float truncation below a 0.5/0.875/1.0 top). */
+    private static double[] stepHeights(BoxLookup boxes, double ox, double oy, double oz, double hNow, double dx, double dz, boolean vColl, double skip) {
         double x0 = Math.min(ox - W, ox - W + dx), x1 = Math.max(ox + W, ox + W + dx);
         double z0 = Math.min(oz - W, oz - W + dz), z1 = Math.max(oz + W, oz + W + dz);
         double y0 = vColl ? oy : oy - 1.0E-5F, y1 = oy + hNow + STEP;
-        java.util.TreeSet<Float> out = new java.util.TreeSet<Float>();
+        java.util.TreeSet<Double> out = new java.util.TreeSet<Double>();
         for (int bx = (int) Math.floor(x0); bx <= (int) Math.floor(x1 - 1e-7); bx++)
             for (int by = (int) Math.floor(y0) - 1; by <= (int) Math.floor(y1 - 1e-7); by++)
                 for (int bz = (int) Math.floor(z0); bz <= (int) Math.floor(z1 - 1e-7); bz++)
-                    for (float[] q : boxesAt(bx, by, bz)) {
+                    for (float[] q : boxes.at(bx, by, bz)) {
                         double bx0 = (double) bx + q[0], bx1 = (double) bx + q[3], by0 = (double) by + q[1], by1 = (double) by + q[4];
                         double bz0 = (double) bz + q[2], bz1 = (double) bz + q[5];
                         if (bx1 <= x0 || bx0 >= x1 || by1 <= y0 || by0 >= y1 || bz1 <= z0 || bz0 >= z1) continue;
                         for (double c : new double[]{by0, by1}) {
-                            float f = (float) (c - oy);
-                            if ((vColl ? f > 0 : f >= 0) && f <= (float) STEP && f != skip) out.add(f); // skip 0 when already grounded at baseY
+                            double f = c - oy;
+                            if ((vColl ? f > 0 : f >= 0) && f <= STEP + 1e-9 && Math.abs(f - skip) > 1e-9) out.add(f);
                         }
                     }
-        float[] r = new float[out.size()];
+        double[] r = new double[out.size()];
         int i = 0;
-        for (Float f : out) r[i++] = f;
+        for (Double f : out) r[i++] = f;
         return r;
     }
 
     /** 1.21.2+: tell the server which movement keys are held (anticheats compare this with how you move). */
-    private void sendInputs(boolean active) throws IOException {
+    private void sendInputs(boolean active, float fwd, float strafe, boolean jump, boolean sneak, boolean sprint) throws IOException {
         if (proto < 768 || id(Proto.P_S_PLAYER_INPUT) < 0) return;
         int flags = 0;
         if (active) {
-            if (inForward > 0.3f) flags |= 0x01;
-            if (inForward < -0.3f) flags |= 0x02;
-            if (inStrafe > 0.3f) flags |= 0x04;
-            if (inStrafe < -0.3f) flags |= 0x08;
-            if (inJump) flags |= 0x10;
-            if (inSneak) flags |= 0x20;
-            if (inSprint) flags |= 0x40;
+            if (fwd > 0.3f) flags |= 0x01;
+            if (fwd < -0.3f) flags |= 0x02;
+            if (strafe > 0.3f) flags |= 0x04;
+            if (strafe < -0.3f) flags |= 0x08;
+            if (jump) flags |= 0x10;
+            if (sneak) flags |= 0x20;
+            if (sprint) flags |= 0x40;
         }
         if (flags == lastInputFlags) return;
         lastInputFlags = flags;
         send(new Buf(id(Proto.P_S_PLAYER_INPUT)).u8(flags));
     }
 
-    /** How far we can move along an axis (0 x, 1 y, 2 z) before hitting a block's real shape (vanilla-style AABB clipping). */
-    private double sweep(int axis, double d) {
-        return sweepFrom(x, y, z, axis, d);
-    }
-
-    private double sweepFrom(double px, double py, double pz, int axis, double d) {
+    private static double sweepFrom(BoxLookup boxes, double px, double py, double pz, double hNow, int axis, double d) {
         if (d == 0) return 0;
         double[] lo = {px - W, py, pz - W}, hi = {px + W, py + hNow, pz + W};
         double[] slo = lo.clone(), shi = hi.clone();
@@ -3298,7 +3327,7 @@ final class Bot {
         for (int bx = x0; bx <= x1; bx++)
             for (int by = y0; by <= y1; by++)
                 for (int bz = z0; bz <= z1; bz++) {
-                    for (float[] bb : boxesAt(bx, by, bz)) {
+                    for (float[] bb : boxes.at(bx, by, bz)) {
                         // double first: int + float would be float maths (0.25-block steps at 2M+ coordinates)
                         double[] b0 = {(double) bx + bb[0], (double) by + bb[1], (double) bz + bb[2]}, b1 = {(double) bx + bb[3], (double) by + bb[4], (double) bz + bb[5]};
                         boolean overlap = true;

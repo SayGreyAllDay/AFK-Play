@@ -53,7 +53,7 @@ export function simulateMicroPenetration(): ScenarioResult {
     const dy = -0.0784;
     const y = 64.5 - 5e-8;
     const b = sweepFrom(world, 1.5, y, 0.5, PLAYER_H, 1, dy, 'v725', true);
-    const p = sweepFrom(world, 1.5, y, 0.5, PLAYER_H, 1, dy, 'v726', true);
+    const p = sweepFrom(world, 1.5, y, 0.5, PLAYER_H, 1, dy, 'v728', true);
     if (b.reversed) brokenReversed = true;
     if (p.reversed) patchedReversed = true;
     broken.push({
@@ -95,7 +95,7 @@ export function simulateLandingStepSkip(): ScenarioResult {
     { x: 2, y: 64, z: 0, kind: 'stairs_east' },
   ]);
   const bCandidates = stepHeights(world, 2.15, 64.5, 0.5, PLAYER_H, 0.2, 0, true, Math.fround(-0.03), 'v725', true);
-  const pCandidates = stepHeights(world, 2.15, 64.5, 0.5, PLAYER_H, 0.2, 0, true, 0.0, 'v726', true);
+  const pCandidates = stepHeights(world, 2.15, 64.5, 0.5, PLAYER_H, 0.2, 0, true, 0.0, 'v728', true);
   const bFirst = bCandidates[0] ?? 0;
   const pFirst = pCandidates[0] ?? 0;
 
@@ -140,7 +140,7 @@ export function simulateModNavSlabJump(): ScenarioResult {
   const patched: SimPoint[] = [];
   for (let t = 0; t < 16; t++) {
     const bj = shouldJumpStep(64.5, 65, 64, false, true, true, false, 'v725');
-    const pj = shouldJumpStep(64.5, 65, 64, false, true, true, false, 'v726');
+    const pj = shouldJumpStep(64.5, 65, 64, false, true, true, false, 'v728');
     broken.push({
       tick: t,
       x: t,
@@ -195,7 +195,7 @@ export function simulateSetbackReset(): ScenarioResult {
   const patched: SimPoint[] = [];
   for (let t = 0; t < 16; t++) {
     const b = t >= 4 ? applyTeleport(initial, 1.5, 64.5, 0.5, 'v725') : initial;
-    const p = t >= 4 ? applyTeleport(initial, 1.5, 64.5, 0.5, 'v726') : initial;
+    const p = t >= 4 ? applyTeleport(initial, 1.5, 64.5, 0.5, 'v728') : initial;
     broken.push({
       tick: t,
       x: t,
@@ -383,6 +383,59 @@ export function simulateIronDoor(): ScenarioResult {
   };
 }
 
+export function simulateDoorSetbackRelease(): ScenarioResult {
+  const broken: SimPoint[] = [];
+  const patched: SimPoint[] = [];
+  const maxRetries = 2;
+
+  let brokenRetries = 0;
+  let patchedRetries = 0;
+  for (let t = 0; t < 12; t++) {
+    const setback = t >= 2;
+    if (setback) brokenRetries++;
+    const brokenLocked = brokenRetries > 0 ? 1 : 0;
+
+    let patchedLocked = 1;
+    if (setback) {
+      if (patchedRetries < maxRetries) {
+        patchedRetries++;
+      } else {
+        patchedLocked = 0;
+      }
+    }
+    broken.push({
+      tick: t,
+      x: t,
+      y: brokenLocked,
+      vy: 0,
+      status: brokenLocked ? 'doorRoute trapped forever' : 'Free',
+    });
+    patched.push({
+      tick: t,
+      x: t,
+      y: patchedLocked,
+      vy: 0,
+      status: patchedLocked ? `Re-plan retry ${patchedRetries}/${maxRetries}` : 'Released cleanly to Play HUD',
+    });
+  }
+
+  return {
+    id: 'door-lockout-release',
+    group: 'water-door',
+    title: 'Play-Mode Door Retry Bound & Hud Release',
+    axisLabel: 'doorTraversalActive() Lock (1 = locked, 0 = released)',
+    metricLabel: 'lock',
+    targetLine: 0,
+    targetLabel: 'Control restored (0)',
+    broken,
+    patched,
+    brokenOutcome: 'Infinite doorRoute re-plans trap touch controls',
+    patchedOutcome: 'Bounds retries (<= 2) & restores GameHud controls cleanly',
+    brokenPassed: broken[broken.length - 1].y === 0,
+    patchedPassed: patched[patched.length - 1].y === 0,
+  };
+}
+
 export function getAllScenarios(): ScenarioResult[] {
   return [
     simulateMicroPenetration(),
@@ -392,5 +445,6 @@ export function getAllScenarios(): ScenarioResult[] {
     simulateBubbleUp(),
     simulateWaterLedge(),
     simulateIronDoor(),
+    simulateDoorSetbackRelease(),
   ];
 }

@@ -18,96 +18,131 @@ export const REPO_META = {
   baseCommit: '0d4eff8',
   baseVersion: '7.25',
   baseVersionCode: 49,
-  patchedVersion: '7.27',
-  patchedVersionCode: 51,
+  patchedVersion: '7.28',
+  patchedVersionCode: 52,
   patchFile: 'mcafk-mobility-fix.patch',
   patchUrl: '/mcafk-mobility-fix.patch',
   prevPatchFile: 'mcafk-play-and-mod-api-v2.patch',
   prevPatchUrl: '/mcafk-play-and-mod-api-v2.patch',
-  diffSummary: '6 files changed, 153 insertions(+), 58 deletions(-)',
+  diffSummary: '8 files changed, 352 insertions(+), 178 deletions(-)',
+  javaFilesPatched: 6,
 };
 
 export const ROOT_CAUSES: RootCauseItem[] = [
   {
-    id: 'sweep-clamp',
+    id: 'play-chunks',
     file: 'app/src/main/java/app/afkbot/Bot.java',
-    lines: '3254-3255',
-    symbol: 'sweepFrom',
-    title: 'Direction-reversing micro-penetration clamp',
+    lines: '71-73, 900-919',
+    symbol: 'Config.wantChunks / reloadTerrain',
+    title: 'Play-mode chunk batch starvation & temporary render-distance drop',
     severity: 'High',
-    affects: 'Slabs, stairs, chests, solid blocks',
+    affects: 'Play mode floor walking, jumping, all blocks',
     problem:
-      'When a player box sits up to 1e-7 inside a surface (for example 64.5 - 5e-8 on a bottom slab) while falling or walking forward, b1[axis] - lo[axis] is positive (+5e-8) during negative motion, reversing fall or walk direction. Strict anticheats flag this micro-bounce and rubber-band you.',
+      'Config.wantChunks() only checked minimap || view3d, ignoring GameState.open. When entering Play mode with 3D Preview and Minimap disabled, the bot stopped acknowledging P_S_CHUNK_BATCH_RECEIVED, leaving MapData.loaded() false and freezing physicsStep(). Worse, reloadTerrain() dropped cfg.viewDistance to 2 for 1.5s, unloading neighbor chunks into FULL placeholder walls.',
     fix:
-      'Clamp each sweep gap with Math.max(0.0, ...) for positive motion and Math.min(0.0, ...) for negative motion so collision stops at 0 without reversing sign.',
+      'Include GameState.open in Config.wantChunks(), ack P_S_CHUNK_BATCH_RECEIVED(20f) immediately on reloadTerrain(), and keep cfg.viewDistance at Math.max(4, restore - 1) so neighbor chunks stay loaded.',
     beforeCode:
-      'if (d > 0 && b0[axis] >= hi[axis] - 1e-7) d = Math.min(d, b0[axis] - hi[axis]);\nelse if (d < 0 && b1[axis] <= lo[axis] + 1e-7) d = Math.max(d, b1[axis] - lo[axis]);',
+      'boolean wantChunks() { return minimap || view3d; }\ncfg.viewDistance = 2; // unloads nearby chunks for 1500ms',
     afterCode:
-      'if (d > 0 && b0[axis] >= hi[axis] - 1e-7) d = Math.min(d, Math.max(0.0, b0[axis] - hi[axis]));\nelse if (d < 0 && b1[axis] <= lo[axis] + 1e-7) d = Math.max(d, Math.min(0.0, b1[axis] - lo[axis]));',
+      'boolean wantChunks() { return minimap || view3d || GameState.open; }\ncfg.viewDistance = Math.max(4, restore - 1);',
+  },
+  {
+    id: 'door-lockout',
+    file: 'app/src/main/java/app/afkbot/Bot.java',
+    lines: '2504-2513, 2575-2641',
+    symbol: 'onTeleport / finishDoorState / doorUntil',
+    title: 'Infinite doorRoute re-plan loop & orphaned Play-mode control lock',
+    severity: 'High',
+    affects: 'Play-mode GO DOOR & Home Doors & switches',
+    problem:
+      'A small server setback (< 0.35 blocks on stairs/slabs in front of an iron door) re-triggered startDoorRoute() with no retry budget or hard timeout, trapping doorTraversalActive() == true forever and locking GameHud touch controls until stopping and restarting Play mode.',
+    fix:
+      'Cap setback re-plans at ++doorRetries <= 2, enforce a hard doorUntil deadline alongside stuck/closed/died/respawn/pause cleanups via finishDoorState(), and atomically disconnect and restore GameHud touch controls ONLY while doorTraversalActive() is true.',
+    beforeCode:
+      'if (doorRoute && corrDist < 0.35) {\n    if (startDoorRoute(doorBlockX, doorBlockY, doorBlockZ)) return;\n}',
+    afterCode:
+      'if (doorRoute && corrDist < 0.35 && ++doorRetries <= 2 && System.currentTimeMillis() < doorUntil) {\n    if (startDoorRoute(doorBlockX, doorBlockY, doorBlockZ)) return;\n}\nfinishDoorState("failed", "route blocked");',
+  },
+  {
+    id: 'door-alignment',
+    file: 'app/src/main/java/app/afkbot/ModNav.java',
+    lines: '313-355',
+    symbol: 'step / shouldJumpStep',
+    title: 'Over-relaxed iron door alignment & premature doorway jumping',
+    severity: 'High',
+    affects: 'Iron doors approached via stairs or bottom slabs',
+    problem:
+      'An open iron door leaves a 0.8125-block gap against a 0.6-wide player (only 0.10625 clearance per side). Relaxed lateral tolerance or jumping unconditionally on a <= 0.6 slab/stair rise jams the player into the door leaf or upper lintel.',
+    fix:
+      'Require tight perpErr > 0.10 / < 0.15 centering outside the door, drop flat > 0.65 gating, and use shouldJumpStep() so rises <= 0.6 step cleanly unless hCollide && onGround persists.',
+    beforeCode:
+      'if (perpErr > 0.16 && outside && flat > 0.65) { /* funnel */ }\nboolean needJump = next[1] > feet[1] && headroom;',
+    afterCode:
+      'if (perpErr > 0.10 && outside) { /* align cleanly to openGapCenter */ }\nboolean needJump = shouldJumpStep(b.y(), next[1], feet[1], isStairStep, headroom, b.onGround(), b.hCollide());',
   },
   {
     id: 'step-skip',
     file: 'app/src/main/java/app/afkbot/Bot.java',
-    lines: '3144-3154, 3199-3200',
-    symbol: 'move / stepHeights',
-    title: 'Wrong stepHeights skip frame and greedy first-match break',
+    lines: '3229-3315',
+    symbol: 'collideStepWith / stepHeights',
+    title: 'Float step-height truncation, wrong skip frame & missing drop-back sweep',
     severity: 'High',
-    affects: 'Slab landing, stairs, thin lips',
+    affects: 'Bottom slabs, stairs, chests, thin carpet/snow lips',
     problem:
-      'move() passed (float) r[1] (relative to y) as skip, while stepHeights() computes candidates relative to baseY. On a landing tick (r[1] = -0.03f), 0.0f is not skipped, and an adjacent stair upper box (by0 = 64.5) injects f = 0.0f. The loop then breaks on the first candidate that beats `have` by any float epsilon instead of finding the best legal step up to 0.6.',
+      'Passing (float) r[1] instead of 0.0 on vColl kept 0.0 candidates alive, float rounding truncated exact block tops by up to 1e-7, and move() skipped vanilla Entity.collide’s downward drop-back sweep after candidate step-ups.',
     fix:
-      'Pass skip = vColl ? 0.0f : (float) r[1], enforce f > 0 when vColl is true, require tSq > bestDistSq + 1e-10, and continue scanning candidates <= 0.6 if the move is still horizontally blocked.',
+      'Promote stepHeights to double precision relative to baseY, pass skip = vColl ? 0.0 : r[1], run the downward drop-back sweep on each stepped candidate, and derive onGround from the drop-back collision result.',
     beforeCode:
-      'for (float h : stepHeights(x, baseY, z, dx, dz, vColl, (float) r[1])) {\n    double[] t = collideFrom(x, baseY, z, dx, h, dz);\n    if (t[0] * t[0] + t[2] * t[2] > have) { r = ...; break; }\n}',
+      'for (float h : stepHeights(..., (float) r[1])) {\n    double[] t = collideFrom(x, baseY, z, dx, h, dz);\n    if (tSq > have) { r = ...; break; }\n}',
     afterCode:
-      'float skip = vColl ? 0.0f : (float) r[1];\nfor (float h : stepHeights(x, baseY, z, dx, dz, vColl, skip)) {\n    double tSq = t[0] * t[0] + t[2] * t[2];\n    if (tSq > bestDistSq + 1e-10) { bestDistSq = tSq; best = ...; if (t[0] == dx && t[2] == dz) break; }\n}',
+      'for (double h : stepHeights(boxes, px, baseY, pz, hNow, dx, dz, vColl, skip)) {\n    double[] t = collideFrom(boxes, px, baseY, pz, hNow, dx, h, dz);\n    double drop = dropTarget < 0 ? sweepFrom(..., 1, dropTarget) : 0;\n}',
+  },
+  {
+    id: 'sweep-clamp',
+    file: 'app/src/main/java/app/afkbot/Bot.java',
+    lines: '2650-2720, 3337-3340',
+    symbol: 'onTick / sweepFrom',
+    title: 'Micro-penetration direction reversal & UI/tick input snapshot desync',
+    severity: 'High',
+    affects: 'Slabs, stairs, chests, solid blocks',
+    problem:
+      'Sub-1e-7 penetration in sweepFrom reversed delta sign (creating anticheat rubber-bands), while reading UI-mutated inForward/inJump/inSneak/inSprint multiple times per tick let P_S_PLAYER_INPUT disagree with physicsStep().',
+    fix:
+      'Clamp sweepFrom gaps toward zero with Math.max(0.0, ...) / Math.min(0.0, ...) and snapshot all input flags atomically once per tick inside synchronized (this).',
+    beforeCode:
+      'if (d > 0 && b0[axis] >= hi[axis] - 1e-7) d = Math.min(d, b0[axis] - hi[axis]);\nelse if (d < 0 && b1[axis] <= lo[axis] + 1e-7) d = Math.max(d, b1[axis] - lo[axis]);',
+    afterCode:
+      'tickForward = inForward; tickStrafe = inStrafe; tickJump = inJump; // single atomic snapshot\nif (d > 0 && b0[axis] >= hi[axis] - 1e-7) d = Math.min(d, Math.max(0.0, b0[axis] - hi[axis]));',
   },
   {
     id: 'teleport-reset',
     file: 'app/src/main/java/app/afkbot/Bot.java',
-    lines: '2451-2456',
+    lines: '2485-2492',
     symbol: 'onTeleport',
-    title: 'Stale fallDistanceM and sprintingM after server setbacks',
+    title: 'Stale fallDistanceM & sprintingM after server setbacks',
     severity: 'Medium',
-    affects: 'After rubber-bands on any block',
+    affects: 'After rubber-bands on slabs, stairs, chests, solid blocks',
     problem:
-      'On non-first teleports, onGroundM and hCollideM reset, but fallDistanceM stayed stale (corrupting backOffFromEdge checks) and sprintingM stayed true (desyncing client/server sprint state until the next tick).',
+      'On non-first teleports, onGroundM and hCollideM reset, but fallDistanceM stayed stale (corrupting backOffFromEdge checks) and sprintingM stayed true (desyncing client/server sprint packets until the next tick).',
     fix:
-      'Clear fallDistanceM = 0 and sprintingM = false on every non-first teleport so sendTick cleanly emits STOP_SPRINTING if wasSprint was true.',
+      'Clear fallDistanceM = 0 and sprintingM = false on every non-first teleport so the next tick cleanly emits STOP_SPRINTING if needed.',
     beforeCode:
       'onGroundM = false;\nhCollideM = false;\nminorHCollideM = false;',
     afterCode:
       'onGroundM = false;\nhCollideM = false;\nminorHCollideM = false;\nfallDistanceM = 0;\nsprintingM = false;',
   },
   {
-    id: 'modnav-jump',
-    file: 'app/src/main/java/app/afkbot/ModNav.java',
-    lines: '351-355',
-    symbol: 'shouldJumpStep',
-    title: 'Unnecessary jump on <= 0.6 slab-to-solid step-up',
-    severity: 'Medium',
-    affects: 'Slabs, stairs under low lintels',
-    problem:
-      'Walking from a bottom slab (y = 64.5) onto a full block (nextY = 65) triggered a jump even though the rise is only 0.5 <= 0.6, risking ceiling bonks in doorways and low corridors.',
-    fix:
-      'Extract pure static helper ModNav.shouldJumpStep() to skip jumping when rise <= 0.6 unless hCollide && onGround persists.',
-    beforeCode:
-      'boolean needJump = next[1] > feet[1] && headroom && (isStairStep ? b.hCollide() && b.onGround() : (b.onGround() || b.hCollide()));',
-    afterCode:
-      'boolean needJump = shouldJumpStep(b.y(), next[1], feet[1], isStairStep, headroom, b.onGround(), b.hCollide());',
-  },
-  {
     id: 'shapes-diag',
     file: 'app/src/main/java/app/afkbot/Bot.java',
-    lines: '684-689, 3005-3013',
+    lines: '718-724, 3067-3071',
     symbol: 'Shapes.setVersion / driveDiag',
     title: 'Silent FULL-cube fallback when block shapes fail to load',
     severity: 'Diagnostics',
     affects: 'Slabs, stairs, chests, carpets, snow',
     problem:
-      'If Hub.versionLoader fails or is missing, Bot.boxesAt falls back to 1x1x1 FULL cubes for solid-flagged blocks, trapping players inside bottom slabs and chests. Previously this only logged "Container support unavailable" and omitted shapes/sneak/mod state from Drive logs.',
+      'If Hub.versionLoader fails, Bot.boxesAt falls back to 1x1x1 FULL cubes for solid-flagged blocks, trapping players inside bottom slabs and chests with no visible indicator.',
     fix:
-      'Log an explicit WARNING when version shapes fail to load or no loader is attached, surface the reason in driveDiag, and append shapes, sneak, crouch, manual, mod, and door flags.',
+      'Log an explicit WARNING when version shapes fail to load or no loader is attached, surface the reason in driveDiag, and log shapes, sneak, crouch, manual, mod, and door state.',
     beforeCode:
       'Hub.log("Container support unavailable: " + e.getMessage());\n// Drive log omitted shapes/sneak/crouch/manual/mod/door',
     afterCode:
@@ -123,17 +158,17 @@ export const VERIFIED_OK_CHECKS = [
   },
   {
     area: 'Far-coordinate precision',
-    location: 'Bot.java:3245-3247',
+    location: 'Bot.java:3325-3330',
     result: 'Uses (double) bx + bb[0] before comparisons, avoiding float 0.25-block snapping past x/z = 2 million.',
   },
   {
-    area: 'Player AABB dimensions',
-    location: 'Bot.java:2698',
-    result: 'W = 0.6f / 2.0f, H = 1.8f, H_CROUCH = 1.5f, STEP = 0.6f match vanilla float-derived values.',
+    area: 'Player AABB & Hud touch recovery',
+    location: 'GameHud.java:171-183, GameActivity.java:124-146',
+    result: 'Hud clears touch sticks on ACTION_CANCEL / pause / destroy and restores control cleanly the moment doorTraversalActive() clears.',
   },
   {
     area: 'Input & sprint packet IDs',
-    location: 'Bot.java:2658, 3213-3224',
+    location: 'Bot.java:2707-2720',
     result: 'ENTITY_ACTION IDs (1/2 on proto >= 771, 3/4 earlier) and player_input bit flags match 1.21.2+ / 1.21.6+ specs.',
   },
 ];
@@ -144,11 +179,11 @@ export const LOCAL_VERIFY_COMMANDS = [
     cmd: 'git apply --check mcafk-mobility-fix.patch',
   },
   {
-    label: 'Apply patch to repository',
-    cmd: 'git apply mcafk-mobility-fix.patch',
+    label: 'Run unit movement & double-precision step suite (19 tests)',
+    cmd: 'desktop/run.sh movement',
   },
   {
-    label: 'Run desktop movement & stuck harness (requires JDK)',
+    label: 'Run desktop stuck-block & door harness (requires JDK)',
     cmd: 'desktop/run.sh stuck',
   },
   {

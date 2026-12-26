@@ -1,4 +1,4 @@
-export type EngineVersion = 'v725' | 'v726';
+export type EngineVersion = 'v725' | 'v728';
 
 export type AABB = readonly [number, number, number, number, number, number];
 
@@ -168,7 +168,7 @@ export function boxesAt(
 }
 
 /**
- * Exact port of Bot.sweepFrom (v7.25 vs v7.26).
+ * Exact port of Bot.sweepFrom (v7.25 vs v7.28).
  * Returns { delta, reversed } so tests and UI can observe direction-reversing micro-penetration clamps.
  */
 export function sweepFrom(
@@ -214,10 +214,10 @@ export function sweepFrom(
           }
           if (!overlap) continue;
           if (d > 0 && b0[axis] >= hi[axis] - EPS) {
-            const gap = version === 'v726' ? Math.max(0.0, b0[axis] - hi[axis]) : b0[axis] - hi[axis];
+            const gap = version === 'v728' ? Math.max(0.0, b0[axis] - hi[axis]) : b0[axis] - hi[axis];
             d = Math.min(d, gap);
           } else if (d < 0 && b1[axis] <= lo[axis] + EPS) {
-            const gap = version === 'v726' ? Math.min(0.0, b1[axis] - lo[axis]) : b1[axis] - lo[axis];
+            const gap = version === 'v728' ? Math.min(0.0, b1[axis] - lo[axis]) : b1[axis] - lo[axis];
             d = Math.max(d, gap);
           }
         }
@@ -290,8 +290,8 @@ export function stepHeights(
           const bz1 = bz + q[5];
           if (bx1 <= x0 || bx0 >= x1 || by1 <= y0 || by0 >= y1 || bz1 <= z0 || bz0 >= z1) continue;
           for (const c of [by0, by1]) {
-            const f = Math.fround(c - oy);
-            const validLow = version === 'v726' && vColl ? f > 0 : f >= 0;
+            const f = version === 'v728' ? c - oy : Math.fround(c - oy);
+            const validLow = version === 'v728' && vColl ? f > 0 : f >= 0;
             if (validLow && f <= STEP_HEIGHT && f !== skip) {
               set.add(f);
             }
@@ -303,7 +303,7 @@ export function stepHeights(
   return Array.from(set).sort((a, b) => a - b);
 }
 
-/** Exact port of ModNav.shouldJumpStep (v7.25 inline logic vs v7.26 helper). */
+/** Exact port of ModNav.shouldJumpStep (v7.25 inline logic vs v7.28 helper). */
 export function shouldJumpStep(
   playerY: number,
   nextY: number,
@@ -325,6 +325,35 @@ export function shouldJumpStep(
   return onGround || hCollide;
 }
 
+/** Pure port of Config.wantChunks() checking whether Play mode keeps chunk batches alive. */
+export function wantChunks(minimap: boolean, view3d: boolean, gameStateOpen: boolean, version: EngineVersion): boolean {
+  return version === 'v728' ? minimap || view3d || gameStateOpen : minimap || view3d;
+}
+
+/** Pure port of Bot.onTeleport door re-plan bound preventing infinite doorRoute lockouts. */
+export function shouldReplanDoorOnSetback(
+  retriesSoFar: number,
+  nowMs: number,
+  doorUntilMs: number,
+  corrDist: number,
+  version: EngineVersion,
+): boolean {
+  if (corrDist >= 0.35) return false;
+  if (version === 'v725') return true;
+  return retriesSoFar + 1 <= 2 && nowMs < doorUntilMs;
+}
+
+/** Pure port of ModNav door perpendicular alignment check (without v7.27 flat > 0.65 gating). */
+export function needsDoorAlignment(
+  perpErr: number,
+  outside: boolean,
+  flatDist: number,
+  version: EngineVersion,
+): boolean {
+  if (version === 'v728') return perpErr > 0.10 && outside;
+  return perpErr > 0.16 && outside && flatDist > 0.65;
+}
+
 export function applyTeleport(
   state: PlayerState,
   tx: number,
@@ -342,8 +371,8 @@ export function applyTeleport(
     vz: 0,
     onGround: false,
     hCollide: false,
-    fallDistance: version === 'v726' ? 0 : state.fallDistance,
-    sprinting: version === 'v726' ? false : state.sprinting,
+    fallDistance: version === 'v728' ? 0 : state.fallDistance,
+    sprinting: version === 'v728' ? false : state.sprinting,
     setbackCount: state.setbackCount + 1,
   };
 }
@@ -463,6 +492,8 @@ export function stepPlayerTick(
   let r = col.r;
   let reversedClamp = col.reversed;
   let vColl = r[1] !== dy;
+  let stepped = false;
+  let stepDropCollided = false;
   let stepUsed: number | null = null;
   let note = 'Walking';
 
@@ -470,7 +501,7 @@ export function stepPlayerTick(
     const baseY = vColl ? y + r[1] : y;
     let bestDistSq = r[0] * r[0] + r[2] * r[2];
     let best: [number, number, number] = r;
-    const skip = version === 'v726' && vColl ? 0.0 : Math.fround(r[1]);
+    const skip = version === 'v728' && vColl ? 0.0 : Math.fround(r[1]);
     const candidates = stepHeights(world, x, baseY, z, hNow, dx, dz, vColl, skip, version, shapesKnown);
 
     for (const h of candidates) {
@@ -483,13 +514,22 @@ export function stepPlayerTick(
           bestDistSq = tSq;
           best = [t[0], t[1] + (baseY - y), t[2]];
           stepUsed = h;
+          stepped = true;
           note = h === 0 ? 'Stopped on h=0 candidate' : `Stepped +${h.toFixed(3)}`;
           break;
         }
       } else if (tSq > bestDistSq + 1e-10) {
+        const dropTarget = -t[1] + dy;
+        const dropRes =
+          dropTarget < 0
+            ? sweepFrom(world, x + t[0], baseY + t[1], z + t[2], hNow, 1, dropTarget, version, shapesKnown)
+            : { delta: 0, reversed: false };
+        if (dropRes.reversed) reversedClamp = true;
         bestDistSq = tSq;
-        best = [t[0], t[1] + (baseY - y), t[2]];
+        best = [t[0], t[1] + dropRes.delta + (baseY - y), t[2]];
         stepUsed = h;
+        stepped = true;
+        stepDropCollided = dropTarget < 0 && Math.abs(dropRes.delta - dropTarget) > EPS;
         note = `Stepped +${h.toFixed(3)}`;
         if (t[0] === dx && t[2] === dz) break;
       }
@@ -502,14 +542,14 @@ export function stepPlayerTick(
   z += r[2];
   const hx = Math.abs(r[0] - dx) >= 1e-5;
   const hz = Math.abs(r[2] - dz) >= 1e-5;
-  vColl = r[1] !== dy;
-  onGround = vColl && dy < 0;
+  vColl = Math.abs(r[1] - dy) > EPS;
+  onGround = dy < 0 && (version === 'v728' && stepped ? stepDropCollided : vColl);
   if (onGround) fallDistance = 0;
   else if (r[1] < 0) fallDistance -= r[1];
   hCollide = hx || hz;
   if (hx) vx = 0;
   if (hz) vz = 0;
-  if (vColl) vy = 0;
+  if (vColl || (stepped && dy < 0 && onGround)) vy = 0;
 
   if (reversedClamp) note = 'Reversed clamp sign!';
   else if (!shapesKnown) note = 'Full-cube fallback trap';
@@ -630,7 +670,7 @@ export function runScenario(
       jumpFired: res.jumpFired,
       reversedClamp: res.reversedClamp,
       setbackFired,
-      note: setbackFired ? (version === 'v726' ? 'Setback (fall/sprint cleared)' : 'Setback (stale fall/sprint!)') : res.note,
+      note: setbackFired ? (version === 'v728' ? 'Setback (fall/sprint cleared)' : 'Setback (stale fall/sprint!)') : res.note,
     });
   }
   return records;
@@ -677,7 +717,7 @@ export const LAB_SCENARIOS: LabScenarioSpec[] = [
       { x: 7, y: 64, z: 0, kind: 'solid' },
     ],
     bugHighlight: 'v7.25 passes skip = r[1] (-0.03f) instead of 0.0f relative to baseY, letting the stair upper-box bottom (f = 0.0f) enter stepHeights and wasting a candidate.',
-    fixHighlight: 'v7.26 passes skip = 0.0f on vColl, enforces f > 0, and compares tSq > bestDistSq + 1e-10 while searching up to 0.6.',
+    fixHighlight: 'v7.28 passes skip = 0.0 on vColl, keeps double step precision, runs vanilla drop-back sweep, and clears +0.5 onto the stair/block cleanly.',
     passCheck: (ticks) => ticks[ticks.length - 1].x >= 2.35 && ticks[ticks.length - 1].y >= 64.99,
   },
   {
@@ -711,7 +751,7 @@ export const LAB_SCENARIOS: LabScenarioSpec[] = [
       { x: 6, y: 64, z: 0, kind: 'solid' },
     ],
     bugHighlight: 'v7.25 stops at the first candidate beating `have` even if still blocked horizontally.',
-    fixHighlight: 'v7.26 keeps scanning candidates <= 0.6 and picks the farthest legal horizontal move.',
+    fixHighlight: 'v7.28 scans double-precision candidates <= 0.6 with drop-back sweep and climbs the slab smoothly.',
     passCheck: (ticks) => ticks[ticks.length - 1].x >= 2.3 && ticks[ticks.length - 1].y >= 64.49,
   },
   {
@@ -743,7 +783,7 @@ export const LAB_SCENARIOS: LabScenarioSpec[] = [
       { x: 5, y: 64, z: 0, kind: 'slab_bottom' },
     ],
     bugHighlight: 'v7.25 sweepFrom returns b1 - lo = +5.0e-8 while falling (d < 0), reversing direction upward.',
-    fixHighlight: 'v7.26 clamps with Math.min(0.0, b1 - lo) / Math.max(0.0, b0 - hi) so fall/walk never flips sign.',
+    fixHighlight: 'v7.28 clamps with Math.min(0.0, b1 - lo) / Math.max(0.0, b0 - hi) so fall/walk never flips sign.',
     passCheck: (ticks) => !ticks.some((t) => t.reversedClamp),
   },
   {
@@ -784,7 +824,7 @@ export const LAB_SCENARIOS: LabScenarioSpec[] = [
       headroom: true,
     },
     bugHighlight: 'v7.25 ModNav jumps whenever next[1] > feet[1], even when the rise from slab (64.5) to solid (65.0) is only 0.5.',
-    fixHighlight: 'v7.26 ModNav.shouldJumpStep skips jumping for rises <= 0.6 unless hCollide && onGround persists.',
+    fixHighlight: 'v7.28 ModNav.shouldJumpStep skips jumping for rises <= 0.6 unless hCollide && onGround persists.',
     passCheck: (ticks) => !ticks.some((t) => t.jumpFired) && ticks[ticks.length - 1].x >= 2.8,
   },
   {
@@ -816,7 +856,7 @@ export const LAB_SCENARIOS: LabScenarioSpec[] = [
       { x: 4, y: 64, z: 0, kind: 'slab_bottom' },
     ],
     bugHighlight: 'v7.25 silently logs "Container support unavailable" and omits shapes= from driveDiag, hiding why the bot is stuck.',
-    fixHighlight: 'v7.26 logs an explicit WARNING on load failure and prints shapes=false in Drive diagnostics. Toggle "Shapes loaded" to see the trap lift.',
+    fixHighlight: 'v7.28 logs an explicit WARNING on load failure and prints shapes=false in Drive diagnostics. Toggle "Shapes loaded" to see the trap lift.',
     passCheck: (_ticks) => true,
   },
   {
@@ -889,7 +929,7 @@ export const LAB_SCENARIOS: LabScenarioSpec[] = [
       { x: 6, y: 64, z: 0, kind: 'slab_bottom' },
     ],
     bugHighlight: 'v7.25 leaves fallDistanceM=3.4 and sprintingM=true stale after non-first teleport setbacks.',
-    fixHighlight: 'v7.26 resets fallDistanceM = 0 and sprintingM = false on every non-first teleport.',
+    fixHighlight: 'v7.28 resets fallDistanceM = 0 and sprintingM = false on every non-first teleport and bounds doorRoute retries.',
     passCheck: (ticks) => {
       const sb = ticks.find((t) => t.setbackFired);
       return Boolean(sb && sb.fallDistance === 0);
