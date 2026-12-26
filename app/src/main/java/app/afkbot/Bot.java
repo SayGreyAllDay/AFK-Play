@@ -3253,7 +3253,7 @@ final class Bot {
             }
             r = best;
         }
-        vColl = r[1] != dy;
+        vColl = stepped ? dropCollided : (r[1] != dy);
         boolean onGround = dy < 0 && (stepped ? dropCollided : vColl);
         return new double[]{r[0], r[1], r[2], vColl ? 1.0 : 0.0, onGround ? 1.0 : 0.0};
     }

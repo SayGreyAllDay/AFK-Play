@@ -162,7 +162,7 @@ public final class MovementTest {
                 if (bx == 2 && by == 64 && bz == 1) return new float[][]{{0, 0, 0, 0.25f, 0.5f, 1}};
                 return Shapes.NONE;
             }
-        }, 1.65, 64.0, 1.5, 1.8f, true, 0.8, -0.0784, 0.0);
+        }, 1.65, 64.0, 1.5, 1.8f, true, 1.0, -0.0784, 0.0);
         check("Vanilla drop-back sweep drops player into air past thin lip instead of hovering grounded",
                 pitDrop[4] == 0.0 && Math.abs(pitDrop[1] - (-0.0784)) < 1e-6);
 
