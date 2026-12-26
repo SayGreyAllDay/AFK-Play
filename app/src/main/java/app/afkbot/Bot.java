@@ -154,6 +154,7 @@ final class Bot {
     private int lastBubbleDir;
     private int lastInputFlags = -1;
     private volatile long teleportEpoch;
+    private volatile boolean pendingLook;
     private double vxM, vyM, vzM;
     private float lastHealthEvent = -1;
     private volatile int state;
@@ -603,6 +604,16 @@ final class Bot {
         keepManualOnRelease = false;
         goalX = Double.NaN;
         modKeyControl = false;
+        modQueue.clear();
+        modMining = null;
+        pendingLook = false;
+        java.util.concurrent.ScheduledFuture<?> mf = miningTask.f;
+        if (mf != null) {
+            mf.cancel(false);
+            miningTask.f = null;
+        }
+        miningBlock = null;
+        miningProgress = -1;
         nav.clear();
         Inv.reset();
         manual = false;
@@ -1585,23 +1596,28 @@ final class Bot {
             ModEngine.emit("useBlock", new JSONObject().put("x", bx).put("y", by).put("z", bz).put("face", face).put("item", h == null ? "" : h.key));
         } catch (org.json.JSONException ignored) {
         }
-        t.execute(new Runnable() {
+        final boolean aimOnTick = !GameState.open || !manual || doorTraversalActive();
+        if (aimOnTick) {
+            synchronized (this) {
+                float[] hit = facePoint(bx, by, bz, face, x, y + 1.62, z);
+                double ex = x, ey = y + 1.62, ez = z;
+                double dx = bx + hit[1] - ex, dy = by + hit[2] - ey, dz = bz + hit[3] - ez;
+                lookYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+                lookPitch = (float) -Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
+                pendingLook = true;
+            }
+        }
+        // Queue strictly inside onTick() (after the tick's single move packet and before P_S_TICK_END),
+        // matching vanilla 1.21.2+ packet order so strict servers never flag extra mid-tick moves.
+        modDo(new Runnable() {
             @Override
             public void run() {
                 try {
-                    // Like a real client: aim at a point on a face we can actually see, and report that exact
-                    // point (anticheats drop clients whose click point is inside the block or on a hidden face).
+                    if (state != PLAY || id(Proto.P_S_USE_ITEM_ON) < 0) return;
                     float[] hit;
                     synchronized (Bot.this) {
                         hit = facePoint(bx, by, bz, face, x, y + 1.62, z);
-                        double ex = x, ey = y + 1.62, ez = z;
-                        double dx = bx + hit[1] - ex, dy = by + hit[2] - ey, dz = bz + hit[3] - ez;
-                        yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
-                        pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
-                        lookYaw = yaw;
-                        lookPitch = pitch;
                     }
-                    sendMove(true, true, onGroundM);
                     Buf b = new Buf(id(Proto.P_S_USE_ITEM_ON)).varInt(0).i64(packPos(bx, by, bz)).varInt((int) hit[0])
                             .f32(hit[1]).f32(hit[2]).f32(hit[3]).bool(false);
                     if (proto >= 768) b.bool(false);
@@ -1625,15 +1641,15 @@ final class Bot {
         Inv.inventory = copy;
     }
 
-    /** Clicks a slot in the open container. mode 1 + button 0 = shift-click (moves the stack across). */
     /** Clicks a slot of your own inventory (window 0; 9-35 main, 36-44 hotbar). mode 2 + button n = swap with hotbar n. */
     void clickInventory(final int slot, final int button, final int mode) {
         final ScheduledExecutorService t = ticker;
         if (t == null || state != PLAY || Inv.openId >= 0) return;
-        t.execute(new Runnable() {
+        modDo(new Runnable() {
             @Override
             public void run() {
                 try {
+                    if (state != PLAY || Inv.openId >= 0) return;
                     Buf b = new Buf(id(Proto.P_S_WINDOW_CLICK));
                     writeContainerId(b, 0);
                     b.varInt(Inv.stateId).u16(slot).u8(button).varInt(mode).varInt(0);
@@ -1647,14 +1663,16 @@ final class Bot {
         });
     }
 
+    /** Clicks a slot in the open container. mode 1 + button 0 = shift-click (moves the stack across). */
     void clickSlot(final int slot, final int button, final int mode) {
         final ScheduledExecutorService t = ticker;
         final int wid = Inv.openId;
         if (t == null || state != PLAY || wid < 0) return;
-        t.execute(new Runnable() {
+        modDo(new Runnable() {
             @Override
             public void run() {
                 try {
+                    if (state != PLAY || wid < 0) return;
                     Buf b = new Buf(id(Proto.P_S_WINDOW_CLICK));
                     writeContainerId(b, wid);
                     b.varInt(Inv.stateId).u16(slot).u8(button).varInt(mode).varInt(0); // no predicted changes
@@ -1675,10 +1693,11 @@ final class Bot {
         Inv.openId = -1;
         Inv.version++;
         if (t == null || wid < 0) return;
-        t.execute(new Runnable() {
+        modDo(new Runnable() {
             @Override
             public void run() {
                 try {
+                    if (state != PLAY) return;
                     Buf b = new Buf(id(Proto.P_S_CLOSE_WINDOW));
                     writeContainerId(b, wid);
                     send(b);
@@ -1941,15 +1960,15 @@ final class Bot {
         java.util.concurrent.ScheduledFuture<?> f;
     }
 
-    private void lookAt(double tx, double ty, double tz) throws IOException {
+    /** Schedules looking at a world point on the next tick's single move packet (never out-of-band). */
+    private void queueLookAt(double tx, double ty, double tz) {
+        if (GameState.open && manual && !doorTraversalActive()) return;
         synchronized (this) {
             double dx = tx - x, dy = ty - (y + 1.62), dz = tz - z;
-            yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
-            pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
-            lookYaw = yaw;
-            lookPitch = pitch;
+            lookYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+            lookPitch = (float) -Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
+            pendingLook = true;
         }
-        sendMove(true, true, onGroundM);
     }
 
     /** Selects a hotbar slot (0-8). */
@@ -1958,10 +1977,11 @@ final class Bot {
         Inv.version++;
         final ScheduledExecutorService t = ticker;
         if (t == null || state != PLAY || id(Proto.P_S_HELD_SLOT) < 0) return;
-        t.execute(new Runnable() {
+        modDo(new Runnable() {
             @Override
             public void run() {
                 try {
+                    if (state != PLAY || id(Proto.P_S_HELD_SLOT) < 0) return;
                     send(new Buf(id(Proto.P_S_HELD_SLOT)).u16(slot));
                 } catch (IOException ignored) {
                 }
@@ -2013,11 +2033,12 @@ final class Bot {
         miningProgress = 0;
         final int face = faceToward(b);
         final long started = System.currentTimeMillis();
-        t.execute(new Runnable() {
+        queueLookAt(b[0] + 0.5, b[1] + 0.5, b[2] + 0.5);
+        modDo(new Runnable() {
             @Override
             public void run() {
                 try {
-                    lookAt(b[0] + 0.5, b[1] + 0.5, b[2] + 0.5);
+                    if (state != PLAY || id(Proto.P_S_BLOCK_DIG) < 0) return;
                     send(new Buf(id(Proto.P_S_BLOCK_DIG)).varInt(0).i64(packPos(b[0], b[1], b[2])).u8(face).varInt(++useSequence));
                     send(new Buf(id(Proto.P_S_SWING)).varInt(0));
                     if (ticks == 0) {
@@ -2032,22 +2053,31 @@ final class Bot {
         miningTask.f = t.scheduleAtFixedRate(new Runnable() {
             @Override
             public void run() {
-                int[] mb = miningBlock;
+                final int[] mb = miningBlock;
                 if (mb == null) return;
                 long elapsed = System.currentTimeMillis() - started;
                 float prog = Math.min(1f, elapsed / (ticks * 50f));
                 miningProgress = prog;
-                try {
-                    send(new Buf(id(Proto.P_S_SWING)).varInt(0)); // arm keeps swinging while mining, like the real client
-                    if (prog >= 1f && elapsed >= ticks * 50L + 100) {
-                        send(new Buf(id(Proto.P_S_BLOCK_DIG)).varInt(2).i64(packPos(mb[0], mb[1], mb[2])).u8(face).varInt(++useSequence));
-                        miningBlock = null;
-                        miningProgress = -1;
-                        java.util.concurrent.ScheduledFuture<?> f = miningTask.f;
-                        if (f != null) f.cancel(false);
-                    }
-                } catch (IOException ignored) {
+                final boolean done = prog >= 1f && elapsed >= ticks * 50L + 100;
+                if (done) {
+                    miningBlock = null;
+                    miningProgress = -1;
+                    java.util.concurrent.ScheduledFuture<?> f = miningTask.f;
+                    if (f != null) f.cancel(false);
                 }
+                modDo(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            if (state != PLAY) return;
+                            send(new Buf(id(Proto.P_S_SWING)).varInt(0)); // arm keeps swinging while mining, like the real client
+                            if (done && id(Proto.P_S_BLOCK_DIG) >= 0) {
+                                send(new Buf(id(Proto.P_S_BLOCK_DIG)).varInt(2).i64(packPos(mb[0], mb[1], mb[2])).u8(face).varInt(++useSequence));
+                            }
+                        } catch (IOException ignored) {
+                        }
+                    }
+                });
             }
         }, 200, 200, TimeUnit.MILLISECONDS);
         return String.format(Locale.US, "Mining... about %.1f s", ticks / 20.0);
@@ -2062,10 +2092,11 @@ final class Bot {
         miningProgress = -1;
         final ScheduledExecutorService t = ticker;
         if (cancel && mb != null && t != null && state == PLAY) {
-            t.execute(new Runnable() {
+            modDo(new Runnable() {
                 @Override
                 public void run() {
                     try {
+                        if (state != PLAY || id(Proto.P_S_BLOCK_DIG) < 0) return;
                         send(new Buf(id(Proto.P_S_BLOCK_DIG)).varInt(1).i64(packPos(mb[0], mb[1], mb[2])).u8(faceToward(mb)).varInt(++useSequence));
                     } catch (IOException ignored) {
                     }
@@ -2084,11 +2115,12 @@ final class Bot {
         if (t == null || state != PLAY || id(Proto.P_S_USE_ENTITY) < 0) return "Not connected";
         if (proto > 774) return "Attacking isn't supported on this server version yet";
         if (target.dist > 3.5) return "Too far to hit - get within 3 blocks";
-        t.execute(new Runnable() {
+        queueLookAt(World.selfX + target.dx, World.selfY + target.dy + 1.0, World.selfZ + target.dz);
+        modDo(new Runnable() {
             @Override
             public void run() {
                 try {
-                    lookAt(World.selfX + target.dx, World.selfY + target.dy + 1.0, World.selfZ + target.dz);
+                    if (state != PLAY || id(Proto.P_S_USE_ENTITY) < 0) return;
                     send(new Buf(id(Proto.P_S_USE_ENTITY)).varInt(target.id).varInt(1).bool(inSneak));
                     send(new Buf(id(Proto.P_S_SWING)).varInt(0));
                 } catch (IOException ignored) {
@@ -2104,11 +2136,12 @@ final class Bot {
         if (t == null || state != PLAY || id(Proto.P_S_USE_ENTITY) < 0) return "Not connected";
         if (proto > 774) return "Not supported on this server version yet";
         if (target.dist > 3.5) return "Too far - get within 3 blocks";
-        t.execute(new Runnable() {
+        queueLookAt(World.selfX + target.dx, World.selfY + target.dy + 1.0, World.selfZ + target.dz);
+        modDo(new Runnable() {
             @Override
             public void run() {
                 try {
-                    lookAt(World.selfX + target.dx, World.selfY + target.dy + 1.0, World.selfZ + target.dz);
+                    if (state != PLAY || id(Proto.P_S_USE_ENTITY) < 0) return;
                     send(new Buf(id(Proto.P_S_USE_ENTITY)).varInt(target.id).varInt(0).varInt(0).bool(inSneak));
                     send(new Buf(id(Proto.P_S_SWING)).varInt(0));
                 } catch (IOException ignored) {
@@ -2122,10 +2155,11 @@ final class Bot {
     void useItem() {
         final ScheduledExecutorService t = ticker;
         if (t == null || state != PLAY || id(Proto.P_S_USE_ITEM) < 0) return;
-        t.execute(new Runnable() {
+        modDo(new Runnable() {
             @Override
             public void run() {
                 try {
+                    if (state != PLAY || id(Proto.P_S_USE_ITEM) < 0) return;
                     Buf b = new Buf(id(Proto.P_S_USE_ITEM)).varInt(0).varInt(++useSequence);
                     synchronized (Bot.this) {
                         if (proto >= 767) b.f32(yaw).f32(pitch);
@@ -2587,7 +2621,7 @@ final class Bot {
     private void onTick() throws IOException {
         if (state != PLAY) return;
         boolean doAction = false, doMove = false, ground = true, detail, startJump = false;
-        boolean tickManual = false, tickJump = false, tickSneak = false, tickSprint = false, tickSprinting = false;
+        boolean tickManual = false, tickLook = false, tickJump = false, tickSneak = false, tickSprint = false, tickSprinting = false;
         float tickForward = 0f, tickStrafe = 0f;
         long tickEpoch;
         synchronized (this) {
@@ -2717,6 +2751,13 @@ final class Bot {
                 groundY = y;
                 if (Math.abs(x - px) + Math.abs(y - py) + Math.abs(z - pz) > 1e-6 || tick % 20 == 0) doMove = true;
             }
+            if (pendingLook) {
+                pendingLook = false;
+                yaw = lookYaw;
+                pitch = Math.max(-90, Math.min(90, lookPitch));
+                tickLook = true;
+                doMove = true;
+            }
             tickManual = manual;
             tickSprinting = sprintingM;
             detail = tick % 10 == 0;
@@ -2728,8 +2769,10 @@ final class Bot {
         // Vanilla order each tick: held keys (player_input), then sprint/sneak state, then the move itself.
         // Anticheats check each move against the keys they already know about, so the move must come last.
         // Hold this monitor across the burst and skip stale pre-teleport moves if onTeleport fired mid-tick.
+        boolean epochOk;
         synchronized (this) {
-            if (teleportEpoch == tickEpoch) {
+            epochOk = teleportEpoch == tickEpoch;
+            if (epochOk) {
                 if (tickManual) {
                     sendInputs(true, tickForward, tickStrafe, tickJump, tickSneak, tickSprint);
                     if (tickSneak != wasSneak) {
@@ -2757,7 +2800,7 @@ final class Bot {
                     if (cfg.afkSwing) send(new Buf(id(Proto.P_S_SWING)).varInt(0));
                     if (cfg.afkSneak) setSneak(true);
                     sendMove(true, true, true);
-                } else if (doMove && tickManual) {
+                } else if (doMove && (tickManual || tickLook)) {
                     sendMove(true, true, ground);
                 } else if (doMove) {
                     sendMove(true, false, ground);
@@ -2765,7 +2808,7 @@ final class Bot {
                 if (sneakTicks > 0 && --sneakTicks == 0 && !tickManual) setSneak(false);
             }
         }
-        modActions(); // what mods did this tick goes after the move, as a real client's clicks would
+        if (epochOk) modActions(); // block/container/entity/mod actions strictly after the tick's move and before tick_end
         // 1.21.2+ clients end every tick with this packet; anticheats use it to line up movement
         if (proto >= 768 && id(Proto.P_S_TICK_END) >= 0) send(new Buf(id(Proto.P_S_TICK_END)));
         if (detail) updateDetail();

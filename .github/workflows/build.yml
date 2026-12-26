@@ -42,6 +42,6 @@ jobs:
         run: |
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest AFKBot.apk \
-            --title "AFK Bot (v7.29 latest build)" \
-            --notes "Root-cause mobility & deadlock fix (v7.29): fixes AB-BA lock inversion between onTeleport and send() by enforcing strict lock order (this -> sentLock/deflater), sends teleport_confirm + position ack atomically with teleportEpoch gating so onTick cannot interleave stale moves, defers door A* retry off the packet reader thread and guards startDoorRoute against cancel races, fixes collideStepWith dropTarget double-counting gravity on mid-tick landings (and keeps baseY grounded when jumping into ceilings), restores vanilla sweepFrom 1.2e-8 overlap push-out on solid walls, syncs lastInputFlags in setSneak, adds loaded/shapes/corr/in flags to Drive diagnostics, and preserves Full Bright. Built from ${GITHUB_SHA::7}." \
+            --title "AFK Bot (v7.30 latest build)" \
+            --notes "Action & container freeze fix (v7.30): moves all block/chest/button/mining/entity/item/container/slot actions strictly inside the vanilla tick frame (after the tick's single move packet and before client_tick_end), removes illegal out-of-band duplicate POSITION_LOOK sendMove() calls from useBlock()/lookAt(), clears pendingLook/modQueue/mining state on reconnect, and releases active touch holds whenever a chest/inventory/pause/death screen opens or closes. Keeps all v7.29 deadlock/collision fixes and Full Bright. Built from ${GITHUB_SHA::7}." \
             --target "$GITHUB_SHA"

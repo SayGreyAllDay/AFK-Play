@@ -187,6 +187,10 @@ final class GameHud extends View {
         wasDoorActive = doorActive;
         boolean survival = GameState.gameMode == 0 || GameState.gameMode == 2;
         boolean menu = screen != NONE || Inv.openId >= 0 || Hub.statHealth <= 0;
+        if (menu && !wasMenuOpen && hudBot != null) {
+            clearTouchInputs(doorActive ? null : hudBot);
+        }
+        wasMenuOpen = menu;
         if (!menu) drawCrosshair(c, w, h);
         float hotTop = drawHotbar(c, w, h);
         if (survival) hotTop = drawStatus(c, w, hotTop);
@@ -746,7 +750,7 @@ final class GameHud extends View {
     private int stickId = -1, lookId = -1;
     private float stickX, stickY, kx, ky, lookX, lookY, lookDownX, lookDownY;
     private long lookDownAt;
-    private boolean holding, sneak, sprinting, wasDoorActive;
+    private boolean holding, sneak, sprinting, wasDoorActive, wasMenuOpen;
     private int[] holdTarget;
     private long lastHit;
 
@@ -1001,6 +1005,7 @@ final class GameHud extends View {
         } else if (id.equals("close")) {
             if (Inv.openId >= 0 && b != null) b.closeContainer();
             screen = NONE;
+            clearTouchInputs(b);
         } else if (id.equals("takeall")) {
             if (b != null) for (int i = 0; i < Inv.containerSize() && i < Inv.slots.size(); i++) if (Inv.slots.get(i) != null) b.clickSlot(i, 0, 1);
         } else if (id.startsWith("con")) {
@@ -1026,6 +1031,7 @@ final class GameHud extends View {
             else b.clickInventory(slot, Math.max(0, Math.min(8, Inv.held)), 2); // swap into the selected hotbar slot
         } else if (id.equals("resume")) {
             screen = NONE;
+            clearTouchInputs(b);
         } else if (id.equals("rd")) {
             renderDistance = renderDistance >= 12 ? 2 : renderDistance + 2;
             saveSettings();

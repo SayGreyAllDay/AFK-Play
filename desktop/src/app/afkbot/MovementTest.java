@@ -194,7 +194,33 @@ public final class MovementTest {
         check("GameLight.color returns ambient dark (~0.04) normally and (1,1,1) when Full Bright is enabled",
                 darkLight[0] < 0.1f && fullLight[0] == 1f && fullLight[1] == 1f && fullLight[2] == 1f);
 
-        int total = 22;
+        Bot lookBot = new Bot(null, null);
+        Field pendingLookField = Bot.class.getDeclaredField("pendingLook");
+        pendingLookField.setAccessible(true);
+        Field doorWaitingField = Bot.class.getDeclaredField("doorWaiting");
+        doorWaitingField.setAccessible(true);
+        java.lang.reflect.Method queueLookAt = Bot.class.getDeclaredMethod("queueLookAt", double.class, double.class, double.class);
+        queueLookAt.setAccessible(true);
+        boolean prevOpenLook = GameState.open;
+        GameState.open = true;
+        lookBot.manual = true;
+        doorWaitingField.setBoolean(lookBot, false);
+        pendingLookField.setBoolean(lookBot, false);
+        queueLookAt.invoke(lookBot, 5.0, 1.62, 5.0);
+        boolean skippedInPlay = !pendingLookField.getBoolean(lookBot);
+        doorWaitingField.setBoolean(lookBot, true);
+        queueLookAt.invoke(lookBot, 5.0, 1.62, 5.0);
+        boolean queuedForDoor = pendingLookField.getBoolean(lookBot);
+        pendingLookField.setBoolean(lookBot, false);
+        doorWaitingField.setBoolean(lookBot, false);
+        GameState.open = false;
+        queueLookAt.invoke(lookBot, 5.0, 1.62, 5.0);
+        boolean queuedOutsidePlay = pendingLookField.getBoolean(lookBot);
+        GameState.open = prevOpenLook;
+        check("queueLookAt defers look updates to onTick without overriding Play-mode manual aim",
+                skippedInPlay && queuedForDoor && queuedOutsidePlay);
+
+        int total = 23;
         System.out.println("DONE: " + passed + " passed, " + (total - passed) + " failed");
         if (passed != total) System.exit(1);
         System.exit(0);

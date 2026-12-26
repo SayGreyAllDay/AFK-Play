@@ -18,17 +18,34 @@ export const REPO_META = {
   baseCommit: '0d4eff8',
   baseVersion: '7.25',
   baseVersionCode: 49,
-  patchedVersion: '7.29',
-  patchedVersionCode: 53,
+  patchedVersion: '7.30',
+  patchedVersionCode: 54,
   patchFile: 'mcafk-mobility-fix.patch',
   patchUrl: '/mcafk-mobility-fix.patch',
   prevPatchFile: 'mcafk-play-and-mod-api-v2.patch',
   prevPatchUrl: '/mcafk-play-and-mod-api-v2.patch',
-  diffSummary: '11 files changed, 412 insertions(+), 194 deletions(-)',
+  diffSummary: '11 files changed, 646 insertions(+), 295 deletions(-)',
   javaFilesPatched: 9,
 };
 
 export const ROOT_CAUSES: RootCauseItem[] = [
+  {
+    id: 'action-tick-framing',
+    file: 'app/src/main/java/app/afkbot/Bot.java',
+    lines: '1580-1698, 1953-2163, 2744-2803',
+    symbol: 'useBlock / queueLookAt / modActions / GameHud.onDraw',
+    title: 'Out-of-band duplicate POSITION_LOOK packets & stuck menu touch holds',
+    severity: 'High',
+    affects: 'Opening chests, pressing buttons, mining, attacking, slot clicks',
+    problem:
+      'useBlock(), startMining(), attack(), and interact() ran on t.execute(...) between ticks and called sendMove(true, true, onGroundM) out-of-band with no client_tick_end, sending illegal duplicate POSITION_LOOK packets at the same coordinates (and overwriting lookYaw/lookPitch). Container, slot, item, and close packets also ran outside the tick frame. Meanwhile GameHud.onDraw() never called clearTouchInputs() when Inv.openId >= 0 or a menu opened.',
+    fix:
+      'Queue every block/container/entity/mining/item/slot action through modQueue (modActions()) strictly after the tick\'s single move packet and before P_S_TICK_END, replace out-of-band lookAt() with pendingLook processed inside onTick(), clear pendingLook/modQueue/mining state in cleanup(), and release active touch holds on menu open/close edges.',
+    beforeCode:
+      't.execute(() -> {\n  sendMove(true, true, onGroundM); // duplicate mid-tick move!\n  send(USE_ITEM_ON);\n  send(SWING);\n});',
+    afterCode:
+      'if (aimOnTick) { lookYaw = ...; pendingLook = true; }\nmodDo(() -> {\n  send(USE_ITEM_ON);\n  send(SWING);\n}); // runs after single move, before TICK_END',
+  },
   {
     id: 'play-chunks',
     file: 'app/src/main/java/app/afkbot/Bot.java',
