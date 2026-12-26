@@ -214,11 +214,10 @@ export function sweepFrom(
           }
           if (!overlap) continue;
           if (d > 0 && b0[axis] >= hi[axis] - EPS) {
-            const gap = version === 'v728' ? Math.max(0.0, b0[axis] - hi[axis]) : b0[axis] - hi[axis];
-            d = Math.min(d, gap);
+            // Exact vanilla overlap push-out: never clamp to 0 or float width W leaves the player inside the wall.
+            d = Math.min(d, b0[axis] - hi[axis]);
           } else if (d < 0 && b1[axis] <= lo[axis] + EPS) {
-            const gap = version === 'v728' ? Math.min(0.0, b1[axis] - lo[axis]) : b1[axis] - lo[axis];
-            d = Math.max(d, gap);
+            d = Math.max(d, b1[axis] - lo[axis]);
           }
         }
       }
@@ -498,11 +497,13 @@ export function stepPlayerTick(
   let note = 'Walking';
 
   if ((r[0] !== dx || r[2] !== dz) && (wasGround || (vColl && dy < 0))) {
-    const baseY = vColl ? y + r[1] : y;
+    const landedDown = vColl && dy < 0;
+    const baseY = landedDown ? y + r[1] : y;
+    const baseShift = baseY - y;
     let bestDistSq = r[0] * r[0] + r[2] * r[2];
     let best: [number, number, number] = r;
-    const skip = version === 'v728' && vColl ? 0.0 : Math.fround(r[1]);
-    const candidates = stepHeights(world, x, baseY, z, hNow, dx, dz, vColl, skip, version, shapesKnown);
+    const skip = version === 'v728' && landedDown ? 0.0 : Math.fround(r[1]);
+    const candidates = stepHeights(world, x, baseY, z, hNow, dx, dz, landedDown, skip, version, shapesKnown);
 
     for (const h of candidates) {
       const tCol = collideFrom(world, x, baseY, z, hNow, dx, h, dz, version, shapesKnown);
@@ -512,21 +513,22 @@ export function stepPlayerTick(
       if (version === 'v725') {
         if (tSq > bestDistSq) {
           bestDistSq = tSq;
-          best = [t[0], t[1] + (baseY - y), t[2]];
+          best = [t[0], t[1] + baseShift, t[2]];
           stepUsed = h;
           stepped = true;
           note = h === 0 ? 'Stopped on h=0 candidate' : `Stepped +${h.toFixed(3)}`;
           break;
         }
       } else if (tSq > bestDistSq + 1e-10) {
-        const dropTarget = -t[1] + dy;
+        // Measure dropTarget from y + dy (never double-count baseShift = r[1] when landing mid-tick).
+        const dropTarget = -t[1] + (dy - baseShift);
         const dropRes =
           dropTarget < 0
             ? sweepFrom(world, x + t[0], baseY + t[1], z + t[2], hNow, 1, dropTarget, version, shapesKnown)
             : { delta: 0, reversed: false };
         if (dropRes.reversed) reversedClamp = true;
         bestDistSq = tSq;
-        best = [t[0], t[1] + dropRes.delta + (baseY - y), t[2]];
+        best = [t[0], t[1] + dropRes.delta + baseShift, t[2]];
         stepUsed = h;
         stepped = true;
         stepDropCollided = dropTarget < 0 && Math.abs(dropRes.delta - dropTarget) > EPS;
@@ -782,9 +784,9 @@ export const LAB_SCENARIOS: LabScenarioSpec[] = [
       { x: 4, y: 64, z: 0, kind: 'slab_bottom' },
       { x: 5, y: 64, z: 0, kind: 'slab_bottom' },
     ],
-    bugHighlight: 'v7.25 sweepFrom returns b1 - lo = +5.0e-8 while falling (d < 0), reversing direction upward.',
-    fixHighlight: 'v7.28 clamps with Math.min(0.0, b1 - lo) / Math.max(0.0, b0 - hi) so fall/walk never flips sign.',
-    passCheck: (ticks) => !ticks.some((t) => t.reversedClamp),
+    bugHighlight: 'Clamping b1 - lo / b0 - hi to 0 traps float-width (0.300000012) overlaps inside solid walls/floors.',
+    fixHighlight: 'v7.29 restores exact vanilla overlap push-out (b1 - lo / b0 - hi) so strict servers accept flush contact.',
+    passCheck: (ticks) => ticks.every((t) => t.x > 1.5),
   },
   {
     id: 'stairs-lintel',

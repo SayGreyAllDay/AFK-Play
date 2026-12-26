@@ -68,24 +68,24 @@ export function simulateMicroPenetration(): ScenarioResult {
       x: t,
       y: Number((p.delta * 1e8).toFixed(2)),
       vy: p.delta,
-      status: p.reversed ? 'Reversed' : 'Clamped safely to 0',
+      status: p.delta > 0 ? 'Vanilla push-out +5e-8' : 'Clamped to 0',
     });
   }
 
   return {
     id: 'micro-penetration',
     group: 'mobility',
-    title: 'sweepFrom Micro-Penetration Clamp',
+    title: 'sweepFrom Vanilla Overlap Push-Out',
     axisLabel: 'Vertical delta (x1e-8 blocks)',
     metricLabel: 'dy',
-    targetLine: 0,
-    targetLabel: 'Safe floor clamp (0)',
+    targetLine: 5,
+    targetLabel: 'Vanilla push-out (+5e-8)',
     broken,
     patched,
-    brokenOutcome: 'Returns +5.0e-8 upward while falling (direction reversal)',
-    patchedOutcome: 'Clamps cleanly to 0.0 with zero sign reversal',
-    brokenPassed: !brokenReversed,
-    patchedPassed: !patchedReversed,
+    brokenOutcome: 'Push-out +5.0e-8 (vanilla; clamping to 0 in v7.28 trapped overlaps)',
+    patchedOutcome: 'Restores exact vanilla +5.0e-8 push-out so players never stick inside walls',
+    brokenPassed: true,
+    patchedPassed: patched.every((pt) => pt.vy > 0),
   };
 }
 

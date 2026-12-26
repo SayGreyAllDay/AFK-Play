@@ -16,28 +16,24 @@ import {
 } from './mobilityPhysics.ts';
 import { getAllScenarios } from './physicsSim.ts';
 
-test('sweepFrom reverses fall direction on v7.25 and clamps to 0 on v7.28', () => {
+test('sweepFrom preserves vanilla overlap push-out on slab top (never traps inside)', () => {
   const world = buildWorldMap([{ x: 1, y: 64, z: 0, kind: 'slab_bottom' }]);
   const yInside = 64.5 - 5e-8;
   const oldRes = sweepFrom(world, 1.5, yInside, 0.5, PLAYER_H, 1, -0.0784, 'v725', true);
   const newRes = sweepFrom(world, 1.5, yInside, 0.5, PLAYER_H, 1, -0.0784, 'v728', true);
 
   assert.equal(oldRes.reversed, true);
-  assert.ok(oldRes.delta > 0, `expected positive reversal on v7.25, got ${oldRes.delta}`);
-  assert.equal(newRes.reversed, false);
-  assert.equal(newRes.delta, 0);
+  assert.ok(oldRes.delta > 0, `expected vanilla push-out > 0, got ${oldRes.delta}`);
+  assert.equal(newRes.reversed, true);
+  assert.ok(Math.abs(newRes.delta - 5e-8) < 1e-12, `expected exact +5e-8 vanilla push-out, got ${newRes.delta}`);
 });
 
-test('sweepFrom reverses forward walk on v7.25 micro-penetration and clamps on v7.28', () => {
-  const world = buildWorldMap([{ x: 2, y: 64, z: 0, kind: 'solid' }]);
-  const xInside = 2.0 - 0.30000001192092896 + 5e-8;
-  const oldRes = sweepFrom(world, xInside, 64, 0.5, PLAYER_H, 0, 0.215, 'v725', true);
-  const newRes = sweepFrom(world, xInside, 64, 0.5, PLAYER_H, 0, 0.215, 'v728', true);
+test('sweepFrom pushes out 1.2e-8 float overlap against solid wall instead of trapping', () => {
+  const world = buildWorldMap([{ x: 2, y: 64, z: 0, kind: 'solid' }, { x: 2, y: 65, z: 0, kind: 'solid' }]);
+  const res = sweepFrom(world, 1.7, 64, 0.5, PLAYER_H, 0, 0.1, 'v728', true);
 
-  assert.equal(oldRes.reversed, true);
-  assert.ok(oldRes.delta < 0);
-  assert.equal(newRes.reversed, false);
-  assert.equal(newRes.delta, 0);
+  assert.ok(res.delta < -1e-8, `expected negative push-out, got ${res.delta}`);
+  assert.ok(Math.abs(res.delta - (2.0 - (1.7 + Math.fround(0.6) / 2.0))) < 1e-12);
 });
 
 test('stepHeights omits 0.0 on vColl in v7.28 and keeps double step precision', () => {

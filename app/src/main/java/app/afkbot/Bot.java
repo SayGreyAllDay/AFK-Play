@@ -153,6 +153,7 @@ final class Bot {
     private boolean wasInWaterEvent;
     private int lastBubbleDir;
     private int lastInputFlags = -1;
+    private volatile long teleportEpoch;
     private double vxM, vyM, vzM;
     private float lastHealthEvent = -1;
     private volatile int state;
@@ -513,7 +514,6 @@ final class Bot {
                     waitForDoor(x, y, z, trigger, attempt, nextRetry, deadline);
                     return;
                 }
-                doorWaiting = false;
                 if (!isOpen) {
                     finishDoorState("failed", "door did not open");
                     Hub.log("Door didn't open; movement was left under your control.");
@@ -535,15 +535,18 @@ final class Bot {
                         break;
                     }
                 }
-                if (!startDoorRoute(x, y, z)) {
-                    // Fallback: walk directly through the centered open gap without sprinting into the plate.
-                    synchronized (Bot.this) {
+                boolean started = startDoorRoute(x, y, z, attempt);
+                synchronized (Bot.this) {
+                    if (attempt != doorSequence.get()) return;
+                    doorWaiting = false;
+                    if (!started) {
+                        // Fallback: walk directly through the centered open gap without sprinting into the plate.
                         doorGoalActive = true;
                         doorUntil = System.currentTimeMillis() + 2600L;
                         walkTo(doorGoalX, doorGoalZ, 2600, false);
                     }
-                    emitDoor("entered", x, y, z, "direct fallback");
                 }
+                if (!started) emitDoor("entered", x, y, z, "direct fallback");
             }
         }, 50, TimeUnit.MILLISECONDS);
     }
@@ -554,7 +557,7 @@ final class Bot {
         nav.go();
     }
 
-    private boolean startDoorRoute(int bx, int by, int bz) {
+    private boolean startDoorRoute(int bx, int by, int bz, int attempt) {
         final double gx = doorGoalX, gy = doorGoalY, gz = doorGoalZ;
         int[] bounds = {bx - 6, Math.min(by, (int) Math.floor(gy)) - 3, bz - 6, bx + 6, Math.max(by, (int) Math.floor(gy)) + 4, bz + 6};
         double[] p = modBody();
@@ -567,6 +570,7 @@ final class Bot {
         }, bounds);
         if (!found) return false;
         synchronized (this) {
+            if (attempt != doorSequence.get()) return false;
             clearMovementKeys();
             beginDoorRoute(nav);
             doorRoute = true;
@@ -2503,9 +2507,22 @@ final class Bot {
                 sprintingM = false;
                 double corrDist = Math.sqrt((x - ox0) * (x - ox0) + (y - oy0) * (y - oy0) + (z - oz0) * (z - oz0));
                 if (doorRoute && corrDist < 0.35 && ++doorRetries <= 2 && System.currentTimeMillis() < doorUntil) {
-                    // Bounded stair/slab recovery: allow at most 2 minor corrections inside the door deadline.
-                    int dSt = MapData.stateAt(doorBlockX, doorBlockY, doorBlockZ);
-                    if (!(dSt >= 0 && "true".equals(Shapes.prop(dSt, "open")) && startDoorRoute(doorBlockX, doorBlockY, doorBlockZ))) {
+                    // Defer bounded A* recovery to ticker so the packet reader thread never blocks under lock.
+                    final ScheduledExecutorService t = ticker;
+                    final int retryAttempt = doorSequence.get();
+                    final int dbx = doorBlockX, dby = doorBlockY, dbz = doorBlockZ;
+                    if (t != null) {
+                        t.execute(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (retryAttempt != doorSequence.get() || !doorRoute || stopped || state != PLAY) return;
+                                int dSt = MapData.stateAt(dbx, dby, dbz);
+                                if (!(dSt >= 0 && "true".equals(Shapes.prop(dSt, "open")) && startDoorRoute(dbx, dby, dbz, retryAttempt))) {
+                                    finishDoorState("failed", "route blocked");
+                                }
+                            }
+                        });
+                    } else {
                         finishDoorState("failed", "route blocked");
                     }
                 } else if (doorRoute || doorWaiting || doorGoalActive) {
@@ -2513,6 +2530,12 @@ final class Bot {
                 }
             }
             if (first) nextJumpAt = System.currentTimeMillis() + 5000;
+            teleportEpoch++;
+            // Send teleport_confirm + position ack atomically inside synchronized(this) so onTick cannot
+            // slip a stale move packet in before the server sees our teleport confirmation.
+            if (traceSent) System.out.println(String.format(Locale.US, "[TP] id=%d flags=0x%x to %.3f %.3f %.3f yaw %.1f pitch %.1f", tid, flags, x, y, z, yaw, pitch));
+            send(new Buf(id(Proto.P_S_TELEPORT_CONFIRM)).varInt(tid));
+            sendMove(true, true, false);
         }
         if (!first) {
             corrections++;
@@ -2525,9 +2548,6 @@ final class Bot {
                         + String.format(Locale.US, " [flags 0x%x, velocity %.3f %.3f %.3f, water=%b bubble=%d]", flags, tvx, tvy, tvz, inWater, lastBubbleDir));
             }
         }
-        if (traceSent) System.out.println(String.format(Locale.US, "[TP] id=%d flags=0x%x to %.3f %.3f %.3f yaw %.1f pitch %.1f", tid, flags, x, y, z, yaw, pitch));
-        send(new Buf(id(Proto.P_S_TELEPORT_CONFIRM)).varInt(tid));
-        sendMove(true, true, false);
         checkPlayers();
         if (first) {
             if (!loadedSent && id(Proto.P_S_PLAYER_LOADED) >= 0) {
@@ -2569,8 +2589,10 @@ final class Bot {
         boolean doAction = false, doMove = false, ground = true, detail, startJump = false;
         boolean tickManual = false, tickJump = false, tickSneak = false, tickSprint = false, tickSprinting = false;
         float tickForward = 0f, tickStrafe = 0f;
+        long tickEpoch;
         synchronized (this) {
             if (!havePos || respawnPending) return;
+            tickEpoch = teleportEpoch;
             tick++;
             long now = System.currentTimeMillis();
             if ((doorRoute || doorGoalActive || doorWaiting) && doorUntil > 0 && now > doorUntil) {
@@ -2618,7 +2640,7 @@ final class Bot {
                             Hub.log("Door closed before you got through - movement returned to you.");
                             finishDoorState("failed", "door closed");
                         } else if (nav.takeStuck()) {
-                            if (++doorRetries > 2 || now >= doorUntil || !startDoorRoute(doorBlockX, doorBlockY, doorBlockZ)) {
+                            if (++doorRetries > 2 || now >= doorUntil || !startDoorRoute(doorBlockX, doorBlockY, doorBlockZ, doorSequence.get())) {
                                 Hub.log("Door traversal stopped: the route is blocked. You can still steer manually.");
                                 finishDoorState("failed", "route blocked");
                             }
@@ -2705,39 +2727,44 @@ final class Bot {
         }
         // Vanilla order each tick: held keys (player_input), then sprint/sneak state, then the move itself.
         // Anticheats check each move against the keys they already know about, so the move must come last.
-        if (tickManual) {
-            sendInputs(true, tickForward, tickStrafe, tickJump, tickSneak, tickSprint);
-            if (tickSneak != wasSneak) {
-                wasSneak = tickSneak;
-                if (proto < 768) setSneak(tickSneak);
-                else if (proto < 771 && id(Proto.P_S_ENTITY_ACTION) >= 0 && selfEntityId != Integer.MIN_VALUE)
-                    send(new Buf(id(Proto.P_S_ENTITY_ACTION)).varInt(selfEntityId).varInt(tickSneak ? 0 : 1).varInt(0));
-                sneakTicks = 0;
+        // Hold this monitor across the burst and skip stale pre-teleport moves if onTeleport fired mid-tick.
+        synchronized (this) {
+            if (teleportEpoch == tickEpoch) {
+                if (tickManual) {
+                    sendInputs(true, tickForward, tickStrafe, tickJump, tickSneak, tickSprint);
+                    if (tickSneak != wasSneak) {
+                        wasSneak = tickSneak;
+                        if (proto < 768) setSneak(tickSneak);
+                        else if (proto < 771 && id(Proto.P_S_ENTITY_ACTION) >= 0 && selfEntityId != Integer.MIN_VALUE)
+                            send(new Buf(id(Proto.P_S_ENTITY_ACTION)).varInt(selfEntityId).varInt(tickSneak ? 0 : 1).varInt(0));
+                        sneakTicks = 0;
+                    }
+                    if (tickSprinting != wasSprint && id(Proto.P_S_ENTITY_ACTION) >= 0 && selfEntityId != Integer.MIN_VALUE) {
+                        wasSprint = tickSprinting; // the sprint itself (it stops when hungry or against a wall), not the key
+                        int act = proto >= 771 ? (tickSprinting ? 1 : 2) : (tickSprinting ? 3 : 4);
+                        send(new Buf(id(Proto.P_S_ENTITY_ACTION)).varInt(selfEntityId).varInt(act).varInt(0));
+                    }
+                } else if (wasSneak || wasSprint || lastInputFlags > 0) {
+                    if (wasSneak) setSneak(false);
+                    if (wasSprint && id(Proto.P_S_ENTITY_ACTION) >= 0 && selfEntityId != Integer.MIN_VALUE)
+                        send(new Buf(id(Proto.P_S_ENTITY_ACTION)).varInt(selfEntityId).varInt(proto >= 771 ? 2 : 4).varInt(0));
+                    sendInputs(false, 0f, 0f, false, false, false);
+                    wasSneak = false;
+                    wasSprint = false;
+                    sprintingM = false;
+                }
+                if (doAction) {
+                    if (cfg.afkSwing) send(new Buf(id(Proto.P_S_SWING)).varInt(0));
+                    if (cfg.afkSneak) setSneak(true);
+                    sendMove(true, true, true);
+                } else if (doMove && tickManual) {
+                    sendMove(true, true, ground);
+                } else if (doMove) {
+                    sendMove(true, false, ground);
+                }
+                if (sneakTicks > 0 && --sneakTicks == 0 && !tickManual) setSneak(false);
             }
-            if (tickSprinting != wasSprint && id(Proto.P_S_ENTITY_ACTION) >= 0 && selfEntityId != Integer.MIN_VALUE) {
-                wasSprint = tickSprinting; // the sprint itself (it stops when hungry or against a wall), not the key
-                int act = proto >= 771 ? (tickSprinting ? 1 : 2) : (tickSprinting ? 3 : 4);
-                send(new Buf(id(Proto.P_S_ENTITY_ACTION)).varInt(selfEntityId).varInt(act).varInt(0));
-            }
-        } else if (wasSneak || wasSprint || lastInputFlags > 0) {
-            if (wasSneak) setSneak(false);
-            if (wasSprint && id(Proto.P_S_ENTITY_ACTION) >= 0 && selfEntityId != Integer.MIN_VALUE)
-                send(new Buf(id(Proto.P_S_ENTITY_ACTION)).varInt(selfEntityId).varInt(proto >= 771 ? 2 : 4).varInt(0));
-            sendInputs(false, 0f, 0f, false, false, false);
-            wasSneak = false;
-            wasSprint = false;
-            sprintingM = false;
         }
-        if (doAction) {
-            if (cfg.afkSwing) send(new Buf(id(Proto.P_S_SWING)).varInt(0));
-            if (cfg.afkSneak) setSneak(true);
-            sendMove(true, true, true);
-        } else if (doMove && tickManual) {
-            sendMove(true, true, ground);
-        } else if (doMove) {
-            sendMove(true, false, ground);
-        }
-        if (sneakTicks > 0 && --sneakTicks == 0 && !tickManual) setSneak(false);
         modActions(); // what mods did this tick goes after the move, as a real client's clicks would
         // 1.21.2+ clients end every tick with this packet; anticheats use it to line up movement
         if (proto >= 768 && id(Proto.P_S_TICK_END) >= 0) send(new Buf(id(Proto.P_S_TICK_END)));
@@ -3066,8 +3093,8 @@ final class Bot {
             else if (moved < 0.2 && diagBlocked > diagTicks / 2) why = "a block is in the way (" + blocksAround() + ")";
             else if (moved < 0.2) why = "not moving although keys are held (" + blocksAround() + ", onGround=" + onGroundM + ")";
             else why = "ok";
-            Hub.log(String.format(Locale.US, "Drive: held %.1fs, moved %.2f blocks, at %.1f, %.1f, %.1f (vy=%.3f ground=%b hColl=%b water=%b bubble=%d sprint=%b shapes=%b sneak=%b crouch=%b manual=%b mod=%b door=%b) - %s",
-                    diagTicks / 20.0, moved, x, y, z, vyM, onGroundM, hCollideM, inWater, lastBubbleDir, sprintingM, shapesReady, inSneak, crouchPose, manual, modControl, doorTraversalActive(), why));
+            Hub.log(String.format(Locale.US, "Drive: held %.1fs, moved %.2f blocks, at %.1f, %.1f, %.1f (vy=%.3f ground=%b hColl=%b water=%b bubble=%d sprint=%b loaded=%b shapes=%b corr=%d in=%d sneak=%b crouch=%b manual=%b mod=%b door=%b) - %s",
+                    diagTicks / 20.0, moved, x, y, z, vyM, onGroundM, hCollideM, inWater, lastBubbleDir, sprintingM, loaded, shapesReady, corrections - diagCorr, lastInputFlags, inSneak, crouchPose, manual, modControl, doorTraversalActive(), why));
         }
         diagAt = now;
         diagX = x;
@@ -3233,19 +3260,22 @@ final class Bot {
         boolean vColl = r[1] != dy;
         boolean stepped = false, dropCollided = false;
         if ((r[0] != dx || r[2] != dz) && (wasGround || vColl && dy < 0)) {
-            double baseY = vColl ? py + r[1] : py; // start from where we landed if we hit the ground this tick
+            boolean landedDown = vColl && dy < 0;
+            double baseY = landedDown ? py + r[1] : py; // only shift to landing surface when moving downward
+            double baseShift = baseY - py;
             double bestDistSq = r[0] * r[0] + r[2] * r[2];
             double[] best = r;
-            double skip = vColl ? 0.0 : r[1];
-            for (double h : stepHeights(boxes, px, baseY, pz, hNow, dx, dz, vColl, skip)) {
+            double skip = landedDown ? 0.0 : r[1];
+            for (double h : stepHeights(boxes, px, baseY, pz, hNow, dx, dz, landedDown, skip)) {
                 double[] t = collideFrom(boxes, px, baseY, pz, hNow, dx, h, dz);
-                double dropTarget = -t[1] + dy;
+                // Measure dropTarget from py + dy (never double-count baseShift = r[1] when landing mid-tick).
+                double dropTarget = -t[1] + (dy - baseShift);
                 double drop = sweepFrom(boxes, px + t[0], baseY + t[1], pz + t[2], hNow, 1, dropTarget);
                 double finalTy = t[1] + drop;
                 double tSq = t[0] * t[0] + t[2] * t[2];
                 if (tSq > bestDistSq + 1e-10) {
                     bestDistSq = tSq;
-                    best = new double[]{t[0], finalTy + (baseY - py), t[2]};
+                    best = new double[]{t[0], finalTy + baseShift, t[2]};
                     stepped = true;
                     dropCollided = Math.abs(drop - dropTarget) >= 1.0E-9;
                     if (Math.abs(t[0] - dx) < 1e-9 && Math.abs(t[2] - dz) < 1e-9) break;
@@ -3337,8 +3367,8 @@ final class Bot {
                             if (hi[a] <= b0[a] + 1e-7 || lo[a] >= b1[a] - 1e-7) overlap = false;
                         }
                         if (!overlap) continue;
-                        if (d > 0 && b0[axis] >= hi[axis] - 1e-7) d = Math.min(d, Math.max(0.0, b0[axis] - hi[axis]));
-                        else if (d < 0 && b1[axis] <= lo[axis] + 1e-7) d = Math.max(d, Math.min(0.0, b1[axis] - lo[axis]));
+                        if (d > 0 && b0[axis] >= hi[axis] - 1e-7) d = Math.min(d, b0[axis] - hi[axis]);
+                        else if (d < 0 && b1[axis] <= lo[axis] + 1e-7) d = Math.max(d, b1[axis] - lo[axis]);
                     }
                 }
         return d;
@@ -3346,7 +3376,13 @@ final class Bot {
 
     private void setSneak(boolean on) throws IOException {
         if (on) sneakTicks = 20;
-        if (proto >= 768 && id(Proto.P_S_PLAYER_INPUT) >= 0) send(new Buf(id(Proto.P_S_PLAYER_INPUT)).u8(on ? 0x20 : 0));
+        if (proto >= 768 && id(Proto.P_S_PLAYER_INPUT) >= 0) {
+            int flags = on ? 0x20 : 0;
+            if (flags != lastInputFlags) {
+                lastInputFlags = flags;
+                send(new Buf(id(Proto.P_S_PLAYER_INPUT)).u8(flags));
+            }
+        }
         if (proto < 771 && id(Proto.P_S_ENTITY_ACTION) >= 0 && selfEntityId != Integer.MIN_VALUE)
             send(new Buf(id(Proto.P_S_ENTITY_ACTION)).varInt(selfEntityId).varInt(on ? 0 : 1).varInt(0));
     }
@@ -3418,43 +3454,44 @@ final class Bot {
 
     private void send(Buf b) throws IOException {
         byte[] body = b.toBytes();
-        if (state == PLAY && body.length > 0) {
-            synchronized (sentLock) {
-                int pid = 0, shift = 0, i = 0, c;
-                do { c = body[i++] & 255; pid |= (c & 127) << shift; shift += 7; } while ((c & 128) != 0 && i < body.length && i < 3);
-                sentIds[sentPos] = pid + 1;
-                sentPos = (sentPos + 1) % sentIds.length;
-                if (traceSent && pid != id(Proto.P_S_TICK_END)) System.out.println("[SENT] 0x" + Integer.toHexString(pid) + " " + body.length + "b");
-            }
-        }
-        byte[] frame;
-        int th = threshold;
-        if (th >= 0) {
-            Buf inner = new Buf();
-            if (body.length >= th) {
-                byte[] comp;
-                synchronized (deflater) {
-                    deflater.reset();
-                    deflater.setInput(body);
-                    deflater.finish();
-                    ByteArrayOutputStream bo = new ByteArrayOutputStream(body.length);
-                    byte[] tmp = new byte[8192];
-                    while (!deflater.finished()) {
-                        int n = deflater.deflate(tmp);
-                        bo.write(tmp, 0, n);
-                    }
-                    comp = bo.toByteArray();
-                }
-                inner.varInt(body.length).bytes(comp);
-            } else {
-                inner.varInt(0).bytes(body);
-            }
-            byte[] ib = inner.toBytes();
-            frame = new Buf().varInt(ib.length).bytes(ib).toBytes();
-        } else {
-            frame = new Buf().varInt(body.length).bytes(body).toBytes();
-        }
+        // Always acquire this before sentLock/deflater so onTeleport and onTick share one strict lock order.
         synchronized (this) {
+            if (state == PLAY && body.length > 0) {
+                synchronized (sentLock) {
+                    int pid = 0, shift = 0, i = 0, c;
+                    do { c = body[i++] & 255; pid |= (c & 127) << shift; shift += 7; } while ((c & 128) != 0 && i < body.length && i < 3);
+                    sentIds[sentPos] = pid + 1;
+                    sentPos = (sentPos + 1) % sentIds.length;
+                    if (traceSent && pid != id(Proto.P_S_TICK_END)) System.out.println("[SENT] 0x" + Integer.toHexString(pid) + " " + body.length + "b");
+                }
+            }
+            byte[] frame;
+            int th = threshold;
+            if (th >= 0) {
+                Buf inner = new Buf();
+                if (body.length >= th) {
+                    byte[] comp;
+                    synchronized (deflater) {
+                        deflater.reset();
+                        deflater.setInput(body);
+                        deflater.finish();
+                        ByteArrayOutputStream bo = new ByteArrayOutputStream(body.length);
+                        byte[] tmp = new byte[8192];
+                        while (!deflater.finished()) {
+                            int n = deflater.deflate(tmp);
+                            bo.write(tmp, 0, n);
+                        }
+                        comp = bo.toByteArray();
+                    }
+                    inner.varInt(body.length).bytes(comp);
+                } else {
+                    inner.varInt(0).bytes(body);
+                }
+                byte[] ib = inner.toBytes();
+                frame = new Buf().varInt(ib.length).bytes(ib).toBytes();
+            } else {
+                frame = new Buf().varInt(body.length).bytes(body).toBytes();
+            }
             OutputStream o = out;
             if (o == null) throw new IOException("not connected");
             if (encrypt != null) frame = encrypt.update(frame);

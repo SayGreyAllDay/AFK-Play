@@ -166,6 +166,27 @@ public final class MovementTest {
         check("Vanilla drop-back sweep drops player into air past thin lip instead of hovering grounded",
                 pitDrop[4] == 0.0 && Math.abs(pitDrop[1] - (-0.0784)) < 1e-6);
 
+        double[] midTickDrop = Bot.collideStepWith(new Bot.BoxLookup() {
+            @Override
+            public float[][] at(int bx, int by, int bz) {
+                if (bx == 1 && by == 63 && bz == 1) return new float[][]{{0, 0, 0, 1, 0.9375f, 1}}; // dirt path
+                if (bx == 2 && by == 63 && bz == 1) return new float[][]{{0, 0, 0, 0.25f, 1, 1}}; // thin lip 0.0625 above path
+                return Shapes.NONE;
+            }
+        }, 1.65, 64.0, 1.5, 1.8f, false, 1.0, -0.0784, 0.0);
+        check("Mid-tick landing step-up never double-counts downward gravity",
+                midTickDrop[4] == 0.0 && Math.abs(midTickDrop[1] - (-0.0784)) < 1e-9);
+
+        double[] wallPush = Bot.collideStepWith(new Bot.BoxLookup() {
+            @Override
+            public float[][] at(int bx, int by, int bz) {
+                if (bx == 2 && (by == 64 || by == 65) && bz == 1) return new float[][]{{0, 0, 0, 1, 1, 1}};
+                return Shapes.NONE;
+            }
+        }, 1.7, 64.0, 1.5, 1.8f, true, 0.1, -0.0784, 0.0);
+        check("Vanilla sweepFrom pushes out 1.2e-8 float overlap against solid walls instead of trapping",
+                wallPush[0] < -1e-8 && Math.abs(wallPush[0] - (2.0 - (1.7 + (0.6f / 2.0f)))) < 1e-12);
+
         float[] darkLight = new float[3];
         float[] fullLight = new float[3];
         GameLight.color(0, 0, 0f, false, darkLight);
@@ -173,7 +194,7 @@ public final class MovementTest {
         check("GameLight.color returns ambient dark (~0.04) normally and (1,1,1) when Full Bright is enabled",
                 darkLight[0] < 0.1f && fullLight[0] == 1f && fullLight[1] == 1f && fullLight[2] == 1f);
 
-        int total = 20;
+        int total = 22;
         System.out.println("DONE: " + passed + " passed, " + (total - passed) + " failed");
         if (passed != total) System.exit(1);
         System.exit(0);

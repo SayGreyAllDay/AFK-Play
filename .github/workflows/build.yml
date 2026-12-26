@@ -42,6 +42,6 @@ jobs:
         run: |
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest AFKBot.apk \
-            --title "AFK Bot (v7.28 latest build)" \
-            --notes "Complete Play-mode mobility & reliable door traversal fix (v7.28): enables chunk batch acks whenever Play mode is open (GameState.open) and prevents reloadTerrain() from unloading immediate neighbor chunks, snapshots manual inputs atomically per tick to stop UI-thread packet desyncs, adds vanilla Entity.collide downward drop-back sweep + exact double step heights for slabs/stairs/chests/solid blocks, restores proven ModNav doorway centering/clearance, and enforces bounded retries + total timeout on door traversal so GO DOOR can never freeze controls. Built from ${GITHUB_SHA::7}." \
+            --title "AFK Bot (v7.29 latest build)" \
+            --notes "Root-cause mobility & deadlock fix (v7.29): fixes AB-BA lock inversion between onTeleport and send() by enforcing strict lock order (this -> sentLock/deflater), sends teleport_confirm + position ack atomically with teleportEpoch gating so onTick cannot interleave stale moves, defers door A* retry off the packet reader thread and guards startDoorRoute against cancel races, fixes collideStepWith dropTarget double-counting gravity on mid-tick landings (and keeps baseY grounded when jumping into ceilings), restores vanilla sweepFrom 1.2e-8 overlap push-out on solid walls, syncs lastInputFlags in setSneak, adds loaded/shapes/corr/in flags to Drive diagnostics, and preserves Full Bright. Built from ${GITHUB_SHA::7}." \
             --target "$GITHUB_SHA"
