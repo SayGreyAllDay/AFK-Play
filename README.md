@@ -1,8 +1,8 @@
 # AFK Bot
 
-A tiny Android app that keeps your Minecraft: Java Edition account online on a server
-(default: `constantiam.net`) and jumps every few seconds so you aren't kicked for idling.
-No graphics or controls: it signs in with Microsoft, joins, and shows status plus a log.
+An Android app that keeps your Minecraft: Java Edition account online on a server
+you choose, jumps every few seconds so you aren't kicked for idling, and includes
+a terrain map, 3D preview, scriptable mods, and an experimental fullscreen Play mode.
 
 ## Download
 
@@ -10,19 +10,18 @@ Get **AFKBot.apk** from the [latest release](../../releases/tag/latest) and open
 
 ## Features
 
-- **Home**: live status, health, nearest player, uptime, position, anti-AFK counter, mini radar, recent activity
-- **Map**: a terrain minimap (top block of every column, height-shaded like a vanilla map) with players (with names), hostile mobs, animals and items on top; pinch to zoom,
-  filters, a "Nearby" list, and a render distance slider. Only keeps one pixel per block column and redraws at 2 fps while visible.
+- **Home**: live status, health, nearest player, uptime, position, anti-AFK counter, mini radar, **Doors & switches nearby** (find and trigger nearby doors/buttons/levers or walk through a doorway), and recent activity
+- **Map**: a terrain minimap (top block of every column, height-shaded like a vanilla map) with players (with names), hostile mobs, animals and items on top; drag to pan, pinch/+/- to zoom, double-tap or ⌖ to re-centre, filters, a "Nearby" list, a render distance slider, and Surface or **Layer (Y level)** view to see caves and bases. Only keeps one pixel per block column and redraws at 2 fps while visible.
 - **Modules** (inspired by utility clients like Meteor):
   - Anti-AFK: jump / spin / swing / sneak, optional random timing
   - Auto Log: leave on low health or when a non-friend player gets close; optional auto-rejoin
   - Visual Range: alert when a player comes into view
+  - Full Bright: see clearly in caves, dark rooms, and at night without torches in Play mode
   - Auto Respawn, Auto Reconnect, Friends list
-- **Map**: drag to pan, pinch/+/- to zoom, double-tap or ⌖ to re-centre; Surface or **Layer (Y level)** view to see caves and bases
 - **3D view** tab (off by default): real Minecraft block textures (downloaded from Mojang on first use, ~1.2 MB via partial downloads; nothing from Mojang is bundled), left click (mine / hit) and right click (use / place / interact), hotbar; first-person or orbit camera, shaded blocks with ambient occlusion, players with name tags;
   **Drive** mode with joystick, jump, sneak and sprint (vanilla-style physics and collisions); tap a block to select it and
   **open chests/barrels/shulkers**, see their contents and take items; inventory viewer. Uses the GPU only while open.
-- **Play (experimental)**: the full game view, built into the app and driven over the bot's own connection: landscape and fullscreen, the game's real block models and textures (downloaded from Mojang on first use, about 3 MB), smooth lighting with day and night, and the game's HUD (hotbar with item icons, hearts, hunger, XP, chat). Touch controls: a floating stick to move (push all the way to sprint or swim), drag to look, tap to use or place, hold to break, plus jump/sneak, inventory and container screens and a pause menu with render distance, FOV and sensitivity. Tapping an iron door can press a nearby button/lever and path through the doorway around nearby blocks; bubble columns push the player up or down. Add-ons can move/look/interact, raycast and scan bounded block regions, inspect collision shapes, navigate, react to block updates, and show in-game prompts. The light 3D tab stays as the low-power quick view.
+- **Play (experimental)**: the full game view, built into the app and driven over the bot's own connection: landscape and fullscreen, the game's real block models and textures (downloaded from Mojang on first use, about 3 MB), smooth lighting with day and night, and the game's HUD (hotbar with item icons, hearts, hunger, XP, chat). Touch controls: a floating stick to move (push all the way to sprint or swim), drag to look, tap to use or place, hold to break, plus jump/sneak, inventory and container screens (active touch holds clear automatically when menus open or close), and a pause menu with render distance, FOV, sensitivity, coordinates, **Auto Door**, **Full Bright**, chat, and leave controls. **GO DOOR / STOP DOOR** (and optional Auto Door on tap) uses the same doorway runner as Home's *Doors & switches nearby* card, temporarily locking screen controls until traversal finishes or you tap **STOP DOOR**, with bounded setback retries and timeout recovery. Block, chest, button, mining, entity, item, and container actions are sent inside the vanilla tick frame (after the tick's single move packet and before `client_tick_end`) for strict server compatibility; stepping works cleanly across slabs, stairs, chests, and walls, and bubble columns push the player up or down. Add-ons can move/look/interact, raycast and scan bounded block regions, inspect collision shapes, navigate, react to block updates, and show in-game prompts. The light 3D tab stays as the low-power quick view.
 - **Mods**: JavaScript add-ons (sandboxed) installed from examples, a file, pasted code or a link — see [MODS.md](MODS.md)
 - **Chat**: read server and player chat; send messages and /commands
 - **Naughty or Nice add-on** (switch it on in Modules → Add-ons; it adds a **NoN** tab): player intel while you're AFK, like the PC mod.
@@ -45,8 +44,12 @@ Get **AFKBot.apk** from the [latest release](../../releases/tag/latest) and open
 
 ## Build
 
-GitHub Actions builds it on every push (`.github/workflows/build.yml`).
-Locally: `gradle :app:assembleRelease` with the Android SDK installed.
+Current version: **v7.30** (`versionCode 54`).
+
+GitHub Actions runs the movement regression suite and builds the release APK on every push (`.github/workflows/build.yml`).
+Locally:
+- Tests: `bash desktop/run.sh movement` (Java 17+; runs the 23 movement, door, lighting, and action-framing checks)
+- APK: `gradle :app:assembleRelease` with the Android SDK installed
 
 `tools/gen_proto.py` regenerates `Proto.java` (packet IDs per version) from the
 [minecraft-data](https://github.com/PrismarineJS/minecraft-data) npm package.
