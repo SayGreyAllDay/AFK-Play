@@ -325,13 +325,21 @@ final class Bot {
         walkTo(gx, gz, ms, true);
     }
 
+    private void clearMovementKeys() {
+        inForward = inStrafe = 0;
+        inJump = inSprint = inSneak = false;
+    }
+
     private void walkTo(double gx, double gz, long ms, boolean sprint) {
-        if (Double.isNaN(goalX)) manualBeforeGoal = manual; // remember whether you were driving
-        goalZ = gz;
-        goalUntil = System.currentTimeMillis() + ms;
-        goalX = gx;
-        manual = true;
-        inSprint = sprint;
+        synchronized (this) {
+            if (Double.isNaN(goalX)) manualBeforeGoal = manual; // remember whether you were driving
+            clearMovementKeys();
+            goalZ = gz;
+            goalUntil = System.currentTimeMillis() + ms;
+            goalX = gx;
+            manual = true;
+            inSprint = sprint;
+        }
     }
 
     private static double reachToOutline(int bx, int by, int bz) {
@@ -381,8 +389,9 @@ final class Bot {
             goalX = Double.NaN;
             manual = manualBeforeGoal || GameState.open;
         }
+        clearMovementKeys();
         if (hadRoute && !modKeyControl) {
-            keepManualOnRelease = true;
+            keepManualOnRelease = false;
             modControl = false;
             nav.clear();
         } else if (!modKeyControl && modControl) {
@@ -448,8 +457,14 @@ final class Bot {
         doorRetries = 0;
         final ScheduledExecutorService t = ticker;
         if (t == null) return "Not connected";
-        final int attempt = doorSequence.incrementAndGet();
-        doorWaiting = true;
+        final int attempt;
+        synchronized (this) {
+            manualBeforeGoal = manual;
+            manualBeforeMod = manual;
+            clearMovementKeys();
+            attempt = doorSequence.incrementAndGet();
+            doorWaiting = true;
+        }
         final long now = System.currentTimeMillis();
         final long openDeadline = now + (best != null && !open ? 1800 : 0);
         final long retryAt = best != null && !open ? now + 500 : Long.MAX_VALUE;
@@ -512,8 +527,10 @@ final class Bot {
                 }
                 if (!startDoorRoute(x, y, z)) {
                     // Fallback: walk directly through the centered open gap without sprinting into the plate.
-                    doorGoalActive = true;
-                    walkTo(doorGoalX, doorGoalZ, 1600, false);
+                    synchronized (Bot.this) {
+                        doorGoalActive = true;
+                        walkTo(doorGoalX, doorGoalZ, 2600, false);
+                    }
                     emitDoor("entered", x, y, z, "direct fallback");
                 }
             }
@@ -538,9 +555,12 @@ final class Bot {
             }
         }, bounds);
         if (!found) return false;
-        beginDoorRoute(nav);
-        doorRoute = true;
-        modControl = true;
+        synchronized (this) {
+            clearMovementKeys();
+            beginDoorRoute(nav);
+            doorRoute = true;
+            modControl = true;
+        }
         return true;
     }
 
@@ -2457,7 +2477,23 @@ final class Bot {
                 minorHCollideM = false;
                 fallDistanceM = 0;
                 sprintingM = false;
-                if (doorRoute || doorWaiting || doorGoalActive) {
+                double corrDist = Math.sqrt((x - ox0) * (x - ox0) + (y - oy0) * (y - oy0) + (z - oz0) * (z - oz0));
+                if (doorRoute && corrDist < 0.35) {
+                    // Tiny stair/slab correction: keep the door route alive and re-plan from the server position.
+                    int dSt = MapData.stateAt(doorBlockX, doorBlockY, doorBlockZ);
+                    if (dSt >= 0 && "true".equals(Shapes.prop(dSt, "open")) && startDoorRoute(doorBlockX, doorBlockY, doorBlockZ)) {
+                        // kept alive
+                    } else {
+                        doorSequence.incrementAndGet();
+                        doorRoute = false;
+                        if (!modKeyControl) {
+                            keepManualOnRelease = false;
+                            modControl = false;
+                            nav.clear();
+                        }
+                        clearMovementKeys();
+                    }
+                } else if (doorRoute || doorWaiting || doorGoalActive) {
                     doorSequence.incrementAndGet();
                     doorWaiting = false;
                     doorRoute = false;
@@ -2467,10 +2503,11 @@ final class Bot {
                         manual = manualBeforeGoal || GameState.open;
                     }
                     if (!modKeyControl) {
-                        keepManualOnRelease = GameState.open;
+                        keepManualOnRelease = false;
                         modControl = false;
                         nav.clear();
                     }
+                    clearMovementKeys();
                 }
             }
             if (first) nextJumpAt = System.currentTimeMillis() + 5000;
@@ -2539,8 +2576,7 @@ final class Bot {
                     goalX = Double.NaN;
                     boolean wasDoorGoal = doorGoalActive;
                     doorGoalActive = false;
-                    inForward = inStrafe = 0;
-                    inSprint = false;
+                    clearMovementKeys();
                     manual = wasDoorGoal ? (manualBeforeGoal || GameState.open) : manualBeforeGoal;
                 } else {
                     lookYaw = (float) Math.toDegrees(Math.atan2(-gdx, gdz));
@@ -2584,6 +2620,7 @@ final class Bot {
                             doorRoute = false;
                             modControl = false;
                             nav.clear();
+                            clearMovementKeys();
                         }
                     }
                 }
@@ -2597,7 +2634,15 @@ final class Bot {
                 keepManualOnRelease = false;
                 modKeyControl = false;
             }
-            if (manual) {
+            if (doorWaiting && !modControl && Double.isNaN(goalX)) {
+                // Hold completely still while waiting for the iron door to open so screen/stair drift cannot pull you off the doorway.
+                clearMovementKeys();
+                jumping = false;
+                ground = physicsStep(false);
+                groundY = y;
+                doMove = true;
+                nextJumpAt = now + nextAfkDelaySeconds() * 1000L;
+            } else if (manual) {
                 jumping = false;
                 ground = physicsStep();
                 driveDiag(now);

@@ -1039,22 +1039,19 @@ public class MainActivity extends Activity implements Hub.Listener {
         btns.addView(holdButton("Jump", new Toggle() {
             public void set(boolean v) {
                 Bot b = Hub.bot;
-                if (b != null) {
-                    if (v) b.cancelDoorTraversal();
-                    b.inJump = v;
-                }
+                if (b != null && !b.doorTraversalActive()) b.inJump = v;
             }
         }, false));
         btns.addView(holdButton("Sneak", new Toggle() {
             public void set(boolean v) {
                 Bot b = Hub.bot;
-                if (b != null) b.inSneak = v;
+                if (b != null && !b.doorTraversalActive()) b.inSneak = v;
             }
         }, true));
         btns.addView(holdButton("Sprint", new Toggle() {
             public void set(boolean v) {
                 Bot b = Hub.bot;
-                if (b != null) b.inSprint = v;
+                if (b != null && !b.doorTraversalActive()) b.inSprint = v;
             }
         }, true));
         driveControls.addView(btns);
@@ -1594,8 +1591,7 @@ public class MainActivity extends Activity implements Hub.Listener {
                 }
             }
             Bot b = Hub.bot;
-            if (b != null) {
-                if (Math.abs(ky) >= 0.15f || Math.abs(kx) >= 0.15f) b.cancelDoorTraversal();
+            if (b != null && !b.doorTraversalActive()) {
                 b.inForward = Math.abs(ky) < 0.15f ? 0 : -ky;
                 b.inStrafe = Math.abs(kx) < 0.15f ? 0 : -kx;
             }

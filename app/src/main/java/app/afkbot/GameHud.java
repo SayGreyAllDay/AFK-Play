@@ -168,11 +168,23 @@ final class GameHud extends View {
         }
         tickHold();
         Bot hudBot = Hub.bot;
-        if (hudBot != null && hudBot.doorTraversalActive()) {
+        boolean doorActive = hudBot != null && hudBot.doorTraversalActive();
+        if (doorActive) {
+            if (!wasDoorActive) {
+                clearTouchInputs(null); // disconnect screen without clearing the door runner's own keys
+                sneak = false;
+                r.sneaking = false;
+            }
+            float[] la = hudBot.modLookAngles();
+            r.yaw = la[0];
+            r.pitch = la[1];
+        } else if (wasDoorActive && hudBot != null) {
+            clearTouchInputs(hudBot); // cleanly restore responsive walk/jump/look the moment door traversal finishes
             float[] la = hudBot.modLookAngles();
             r.yaw = la[0];
             r.pitch = la[1];
         }
+        wasDoorActive = doorActive;
         boolean survival = GameState.gameMode == 0 || GameState.gameMode == 2;
         boolean menu = screen != NONE || Inv.openId >= 0 || Hub.statHealth <= 0;
         if (!menu) drawCrosshair(c, w, h);
@@ -186,6 +198,14 @@ final class GameHud extends View {
             drawTargetName(c, w);
             if (showCoords) drawDebug(c);
             drawControls(c, w, h);
+            if (doorActive) {
+                String msg = "Walking through door - screen locked (tap STOP DOOR)";
+                float sc = Math.max(1, gui * 0.72f), tw = textWidth(msg, sc);
+                float bx = w / 2f - tw / 2f - 8 * sc, by = Math.max(20 * dp, hotTop - 26 * sc);
+                ui.setColor(0xC0123A66);
+                c.drawRoundRect(new RectF(bx, by, bx + tw + 16 * sc, by + 16 * sc), 6 * dp, 6 * dp, ui);
+                text(c, msg, bx + 8 * sc, by + 4 * sc, 0xFFEAF4FF, true, sc);
+            }
         }
         if (Hub.statHealth <= 0) drawDeath(c, w, h);
         else if (Inv.openId >= 0) drawContainer(c, w, h);
@@ -724,7 +744,7 @@ final class GameHud extends View {
     private int stickId = -1, lookId = -1;
     private float stickX, stickY, kx, ky, lookX, lookY, lookDownX, lookDownY;
     private long lookDownAt;
-    private boolean holding, sneak, sprinting;
+    private boolean holding, sneak, sprinting, wasDoorActive;
     private int[] holdTarget;
     private long lastHit;
 
@@ -742,12 +762,22 @@ final class GameHud extends View {
         int i = e.getActionIndex();
         int id = e.getPointerId(i);
         Bot b = Hub.bot;
+        boolean doorLocked = b != null && b.doorTraversalActive();
         switch (act) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN: {
                 float x = e.getX(i), y = e.getY(i);
                 String btn = hit(x, y);
                 boolean menu = screen != NONE || Inv.openId >= 0 || Hub.statHealth <= 0;
+                if (doorLocked) {
+                    // Completely disconnect screen controls during door traversal; only STOP DOOR / pause / chat respond.
+                    if (btn != null && (btn.equals("door") || btn.equals("pause") || btn.equals("chat") || btn.equals("chatbtn"))) {
+                        pressed.put(id, btn);
+                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                        press(btn, true, b);
+                    }
+                    break;
+                }
                 if (btn != null) {
                     pressed.put(id, btn);
                     performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
@@ -768,6 +798,7 @@ final class GameHud extends View {
                 break;
             }
             case MotionEvent.ACTION_MOVE:
+                if (doorLocked) break;
                 for (int p = 0; p < e.getPointerCount(); p++) {
                     int pid = e.getPointerId(p);
                     float x = e.getX(p), y = e.getY(p);
@@ -788,7 +819,6 @@ final class GameHud extends View {
                                 b.inStrafe = 0;
                                 sprinting = false;
                             } else {
-                                if (b.doorTraversalActive() && mag >= 0.35f) b.cancelDoorTraversal();
                                 float ax = Math.abs(kx), ay = Math.abs(ky);
                                 b.inForward = ay >= ax * 0.47f ? -Math.signum(ky) : 0;
                                 b.inStrafe = ax >= ay * 0.47f ? -Math.signum(kx) : 0;
@@ -818,7 +848,7 @@ final class GameHud extends View {
                     stickId = -1;
                     kx = ky = 0;
                     sprinting = false;
-                    if (b != null) {
+                    if (b != null && !doorLocked) {
                         b.inForward = b.inStrafe = 0;
                         b.inSprint = false;
                     }
@@ -838,7 +868,7 @@ final class GameHud extends View {
     /** Hold detection and hold-to-break, run every frame. */
     private void tickHold() {
         Bot b = Hub.bot;
-        if (b == null) return;
+        if (b == null || b.doorTraversalActive()) return;
         if (lookId >= 0 && !holding && System.currentTimeMillis() - lookDownAt >= 300
                 && Math.abs(lookX - lookDownX) + Math.abs(lookY - lookDownY) < 14 * dp) {
             holding = true;
@@ -890,7 +920,7 @@ final class GameHud extends View {
 
     /** A short tap: hit the mob you're looking at, or use/place on the block, or use the held item. */
     private void tap(Bot b) {
-        if (b == null) return;
+        if (b == null || b.doorTraversalActive()) return;
         r.swing();
         World.Dot e = r.targetEntity;
         if (e != null) {
@@ -918,11 +948,11 @@ final class GameHud extends View {
     }
 
     private void press(String id, boolean down, Bot b) {
+        if (b != null && b.doorTraversalActive() && !id.equals("door") && !id.equals("pause") && !id.equals("chat") && !id.equals("chatbtn")) {
+            return;
+        }
         if (id.equals("jump")) {
-            if (b != null) {
-                if (down) b.cancelDoorTraversal();
-                b.inJump = down;
-            }
+            if (b != null) b.inJump = down;
             return;
         }
         if (!down) return;

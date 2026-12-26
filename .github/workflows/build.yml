@@ -42,6 +42,6 @@ jobs:
         run: |
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest AFKBot.apk \
-            --title "AFK Bot (v7.26 latest build)" \
-            --notes "Mobility fixes for slabs, stairs, chests, and solid blocks (v7.26): fixed direction-reversing micro-penetration clamps in Bot.sweepFrom, fixed landing-tick stepHeights skip frame and greedy step-up break, reset fallDistanceM and sprintingM on teleport setbacks, skipped unnecessary ModNav jumps on rises <= 0.6 blocks, and surfaced missing block-shape fallback warnings in Drive diagnostics. Built from ${GITHUB_SHA::7}." \
+            --title "AFK Bot (v7.27 latest build)" \
+            --notes "Isolated Play-mode door traversal (v7.27): completely disconnects screen stick, jump, sneak, look, and tap controls while goThroughDoor runs (only STOP DOOR cancels), holds still while waiting for iron doors to open, tolerates tiny stair corrections without cancelling, widens doorway centerline clearance, allows jumping onto raised door sills when blocked, and cleanly restores touch control on exit. Includes all v7.26 slab/stair/chest/solid physics fixes. Built from ${GITHUB_SHA::7}." \
             --target "$GITHUB_SHA"

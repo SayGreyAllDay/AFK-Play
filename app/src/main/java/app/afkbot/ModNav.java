@@ -314,8 +314,8 @@ final class ModNav {
                 boolean outsideX = b.x() < next[0] - 0.02 || b.x() > next[0] + 1.02;
                 boolean outsideZ = b.z() < next[2] - 0.02 || b.z() > next[2] + 1.02;
                 boolean outside = plateAlongZ ? outsideX : outsideZ;
-                if (perpErr > 0.10 && outside) {
-                    // Funnel smoothly toward a point just in front of the open gap instead of snapping 90 degrees sideways.
+                if (perpErr > 0.16 && outside && flat > 0.65) {
+                    // Funnel smoothly toward a point just in front of the open gap when approaching from further out.
                     double entryOff = 0.45;
                     double targetX = plateAlongZ ? (b.x() < ax ? Math.min(b.x(), ax - entryOff) : Math.max(b.x(), ax + entryOff)) : ax;
                     double targetZ = plateAlongZ ? az : (b.z() < az ? Math.min(b.z(), az - entryOff) : Math.max(b.z(), az + entryOff));
@@ -325,8 +325,8 @@ final class ModNav {
                         faceZ = (targetZ + az) * 0.5;
                     }
                 }
-                // Advance cleanly once centered inside the doorway or past its centerline toward the next cell.
-                if (!last && perpErr < 0.15 && Math.abs(feet[1] - next[1]) <= 1) {
+                // Advance cleanly once reasonably centered inside the doorway or past its centerline toward the next cell.
+                if (!last && perpErr < 0.24 && Math.abs(feet[1] - next[1]) <= 1) {
                     int[] after = path.get(at + 1);
                     if (plateAlongZ) {
                         doorPassed = (after[0] > next[0] && b.x() >= ax - 0.05) || (after[0] < next[0] && b.x() <= ax + 0.05);
@@ -336,7 +336,7 @@ final class ModNav {
                 }
             }
         }
-        double tol = isDoorStep ? 0.18 : 0.3;
+        double tol = isDoorStep ? 0.26 : 0.3;
         if (doorPassed || flat < tol && Math.abs(feet[1] - next[1]) <= 1 || !isDoorStep && !last && feet[0] == next[0] && feet[1] == next[1] && feet[2] == next[2] && flat < 0.45) {
             at++;
             if (at >= path.size() || depth > 8) {
@@ -352,7 +352,7 @@ final class ModNav {
         boolean isStairStep = Shapes.type(ModWorld.state(next[0], next[1] - 1, next[2])) == Shapes.STAIRS;
         boolean headroom = ModWorld.passable(feet[0], feet[1] + 2, feet[2]);
         boolean needJump = shouldJumpStep(b.y(), next[1], feet[1], isStairStep, headroom, b.onGround(), b.hCollide());
-        boolean jump = wet ? next[1] >= feet[1] : (!isDoorStep && needJump);
+        boolean jump = wet ? next[1] >= feet[1] : (isDoorStep ? (needJump && b.hCollide() && b.onGround() && next[1] - b.y() > 0.6) : needJump);
         boolean sprinting = sprint && !wet && !isDoorStep && !nextIsDoor && path.size() - at > 2 && b.food() > 6;
         // Slow down onto a narrow last step so it doesn't overshoot (not when the step is down).
         boolean sneak = careful && last && flat < 1.2 && next[1] >= feet[1];

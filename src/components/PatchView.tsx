@@ -87,7 +87,9 @@ export function PatchView() {
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-slate-800/80 pb-5">
         <div className="space-y-1.5 min-w-0">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-50">Git Patch (v7.25 → v7.26)</h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-50">
+            Git Patch (v{REPO_META.baseVersion} → v{REPO_META.patchedVersion})
+          </h1>
           <p className="text-sm text-slate-400">
             Verified with <span className="font-mono text-slate-200">git apply --check</span> against{' '}
             <span className="font-mono text-slate-200">{REPO_META.repoName}</span> commit{' '}

@@ -18,13 +18,13 @@ export const REPO_META = {
   baseCommit: '0d4eff8',
   baseVersion: '7.25',
   baseVersionCode: 49,
-  patchedVersion: '7.26',
-  patchedVersionCode: 50,
+  patchedVersion: '7.27',
+  patchedVersionCode: 51,
   patchFile: 'mcafk-mobility-fix.patch',
   patchUrl: '/mcafk-mobility-fix.patch',
   prevPatchFile: 'mcafk-play-and-mod-api-v2.patch',
   prevPatchUrl: '/mcafk-play-and-mod-api-v2.patch',
-  diffSummary: '4 files changed, 39 insertions(+), 15 deletions(-)',
+  diffSummary: '6 files changed, 153 insertions(+), 58 deletions(-)',
 };
 
 export const ROOT_CAUSES: RootCauseItem[] = [

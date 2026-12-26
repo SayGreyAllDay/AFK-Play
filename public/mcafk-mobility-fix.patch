@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index b078049..46d1a94 100644
+index b078049..6aa5720 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -10,8 +10,8 @@ android {
@@ -8,16 +8,101 @@ index b078049..46d1a94 100644
          targetSdk 35
 -        versionCode 49
 -        versionName "7.25"
-+        versionCode 50
-+        versionName "7.26"
++        versionCode 51
++        versionName "7.27"
      }
  
      signingConfigs {
 diff --git a/app/src/main/java/app/afkbot/Bot.java b/app/src/main/java/app/afkbot/Bot.java
-index 90c0d88..8d834ba 100644
+index 90c0d88..8c8e4c8 100644
 --- a/app/src/main/java/app/afkbot/Bot.java
 +++ b/app/src/main/java/app/afkbot/Bot.java
-@@ -684,8 +684,10 @@ final class Bot {
+@@ -325,13 +325,21 @@ final class Bot {
+         walkTo(gx, gz, ms, true);
+     }
+ 
++    private void clearMovementKeys() {
++        inForward = inStrafe = 0;
++        inJump = inSprint = inSneak = false;
++    }
++
+     private void walkTo(double gx, double gz, long ms, boolean sprint) {
+-        if (Double.isNaN(goalX)) manualBeforeGoal = manual; // remember whether you were driving
+-        goalZ = gz;
+-        goalUntil = System.currentTimeMillis() + ms;
+-        goalX = gx;
+-        manual = true;
+-        inSprint = sprint;
++        synchronized (this) {
++            if (Double.isNaN(goalX)) manualBeforeGoal = manual; // remember whether you were driving
++            clearMovementKeys();
++            goalZ = gz;
++            goalUntil = System.currentTimeMillis() + ms;
++            goalX = gx;
++            manual = true;
++            inSprint = sprint;
++        }
+     }
+ 
+     private static double reachToOutline(int bx, int by, int bz) {
+@@ -381,8 +389,9 @@ final class Bot {
+             goalX = Double.NaN;
+             manual = manualBeforeGoal || GameState.open;
+         }
++        clearMovementKeys();
+         if (hadRoute && !modKeyControl) {
+-            keepManualOnRelease = true;
++            keepManualOnRelease = false;
+             modControl = false;
+             nav.clear();
+         } else if (!modKeyControl && modControl) {
+@@ -448,8 +457,14 @@ final class Bot {
+         doorRetries = 0;
+         final ScheduledExecutorService t = ticker;
+         if (t == null) return "Not connected";
+-        final int attempt = doorSequence.incrementAndGet();
+-        doorWaiting = true;
++        final int attempt;
++        synchronized (this) {
++            manualBeforeGoal = manual;
++            manualBeforeMod = manual;
++            clearMovementKeys();
++            attempt = doorSequence.incrementAndGet();
++            doorWaiting = true;
++        }
+         final long now = System.currentTimeMillis();
+         final long openDeadline = now + (best != null && !open ? 1800 : 0);
+         final long retryAt = best != null && !open ? now + 500 : Long.MAX_VALUE;
+@@ -512,8 +527,10 @@ final class Bot {
+                 }
+                 if (!startDoorRoute(x, y, z)) {
+                     // Fallback: walk directly through the centered open gap without sprinting into the plate.
+-                    doorGoalActive = true;
+-                    walkTo(doorGoalX, doorGoalZ, 1600, false);
++                    synchronized (Bot.this) {
++                        doorGoalActive = true;
++                        walkTo(doorGoalX, doorGoalZ, 2600, false);
++                    }
+                     emitDoor("entered", x, y, z, "direct fallback");
+                 }
+             }
+@@ -538,9 +555,12 @@ final class Bot {
+             }
+         }, bounds);
+         if (!found) return false;
+-        beginDoorRoute(nav);
+-        doorRoute = true;
+-        modControl = true;
++        synchronized (this) {
++            clearMovementKeys();
++            beginDoorRoute(nav);
++            doorRoute = true;
++            modControl = true;
++        }
+         return true;
+     }
+ 
+@@ -684,8 +704,10 @@ final class Bot {
                  Shapes.setVersion(vdata);
                  Hub.log("Chests, inventory and block names ready");
              } catch (Exception e) {
@@ -29,16 +114,82 @@ index 90c0d88..8d834ba 100644
          }
          MapData.setVersion(idx, serverProto > 0 ? Math.min(proto, Proto.PROTOCOLS[Proto.PROTOCOLS.length - 1]) : proto);
          playerType = Proto.PLAYER_TYPE[idx];
-@@ -2453,6 +2455,8 @@ final class Bot {
+@@ -2453,7 +2475,25 @@ final class Bot {
                  onGroundM = false;
                  hCollideM = false;
                  minorHCollideM = false;
+-                if (doorRoute || doorWaiting || doorGoalActive) {
 +                fallDistanceM = 0;
 +                sprintingM = false;
-                 if (doorRoute || doorWaiting || doorGoalActive) {
++                double corrDist = Math.sqrt((x - ox0) * (x - ox0) + (y - oy0) * (y - oy0) + (z - oz0) * (z - oz0));
++                if (doorRoute && corrDist < 0.35) {
++                    // Tiny stair/slab correction: keep the door route alive and re-plan from the server position.
++                    int dSt = MapData.stateAt(doorBlockX, doorBlockY, doorBlockZ);
++                    if (dSt >= 0 && "true".equals(Shapes.prop(dSt, "open")) && startDoorRoute(doorBlockX, doorBlockY, doorBlockZ)) {
++                        // kept alive
++                    } else {
++                        doorSequence.incrementAndGet();
++                        doorRoute = false;
++                        if (!modKeyControl) {
++                            keepManualOnRelease = false;
++                            modControl = false;
++                            nav.clear();
++                        }
++                        clearMovementKeys();
++                    }
++                } else if (doorRoute || doorWaiting || doorGoalActive) {
                      doorSequence.incrementAndGet();
                      doorWaiting = false;
-@@ -3002,14 +3006,16 @@ final class Bot {
+                     doorRoute = false;
+@@ -2463,10 +2503,11 @@ final class Bot {
+                         manual = manualBeforeGoal || GameState.open;
+                     }
+                     if (!modKeyControl) {
+-                        keepManualOnRelease = GameState.open;
++                        keepManualOnRelease = false;
+                         modControl = false;
+                         nav.clear();
+                     }
++                    clearMovementKeys();
+                 }
+             }
+             if (first) nextJumpAt = System.currentTimeMillis() + 5000;
+@@ -2535,8 +2576,7 @@ final class Bot {
+                     goalX = Double.NaN;
+                     boolean wasDoorGoal = doorGoalActive;
+                     doorGoalActive = false;
+-                    inForward = inStrafe = 0;
+-                    inSprint = false;
++                    clearMovementKeys();
+                     manual = wasDoorGoal ? (manualBeforeGoal || GameState.open) : manualBeforeGoal;
+                 } else {
+                     lookYaw = (float) Math.toDegrees(Math.atan2(-gdx, gdz));
+@@ -2580,6 +2620,7 @@ final class Bot {
+                             doorRoute = false;
+                             modControl = false;
+                             nav.clear();
++                            clearMovementKeys();
+                         }
+                     }
+                 }
+@@ -2593,7 +2634,15 @@ final class Bot {
+                 keepManualOnRelease = false;
+                 modKeyControl = false;
+             }
+-            if (manual) {
++            if (doorWaiting && !modControl && Double.isNaN(goalX)) {
++                // Hold completely still while waiting for the iron door to open so screen/stair drift cannot pull you off the doorway.
++                clearMovementKeys();
++                jumping = false;
++                ground = physicsStep(false);
++                groundY = y;
++                doMove = true;
++                nextJumpAt = now + nextAfkDelaySeconds() * 1000L;
++            } else if (manual) {
+                 jumping = false;
+                 ground = physicsStep();
+                 driveDiag(now);
+@@ -3002,14 +3051,16 @@ final class Bot {
              double moved = Math.sqrt((x - diagX) * (x - diagX) + (z - diagZ) * (z - diagZ));
              int bx = (int) Math.floor(x), by = (int) Math.floor(y), bz = (int) Math.floor(z);
              boolean loaded = MapData.stateAt(bx, by, bz) >= 0;
@@ -57,7 +208,7 @@ index 90c0d88..8d834ba 100644
          }
          diagAt = now;
          diagX = x;
-@@ -3143,14 +3149,19 @@ final class Bot {
+@@ -3143,14 +3194,19 @@ final class Bot {
          boolean vColl = r[1] != dy;
          if ((r[0] != dx || r[2] != dz) && (wasGround || vColl && dy < 0)) {
              double baseY = vColl ? y + r[1] : y; // start from where we landed if we hit the ground this tick
@@ -82,7 +233,7 @@ index 90c0d88..8d834ba 100644
          }
          x += r[0];
          y += r[1];
-@@ -3197,7 +3208,7 @@ final class Bot {
+@@ -3197,7 +3253,7 @@ final class Bot {
                          if (bx1 <= x0 || bx0 >= x1 || by1 <= y0 || by0 >= y1 || bz1 <= z0 || bz0 >= z1) continue;
                          for (double c : new double[]{by0, by1}) {
                              float f = (float) (c - oy);
@@ -91,7 +242,7 @@ index 90c0d88..8d834ba 100644
                          }
                      }
          float[] r = new float[out.size()];
-@@ -3251,8 +3262,8 @@ final class Bot {
+@@ -3251,8 +3307,8 @@ final class Bot {
                              if (hi[a] <= b0[a] + 1e-7 || lo[a] >= b1[a] - 1e-7) overlap = false;
                          }
                          if (!overlap) continue;
@@ -102,19 +253,227 @@ index 90c0d88..8d834ba 100644
                      }
                  }
          return d;
+diff --git a/app/src/main/java/app/afkbot/GameHud.java b/app/src/main/java/app/afkbot/GameHud.java
+index 183fbea..ca4e6c7 100644
+--- a/app/src/main/java/app/afkbot/GameHud.java
++++ b/app/src/main/java/app/afkbot/GameHud.java
+@@ -168,11 +168,23 @@ final class GameHud extends View {
+         }
+         tickHold();
+         Bot hudBot = Hub.bot;
+-        if (hudBot != null && hudBot.doorTraversalActive()) {
++        boolean doorActive = hudBot != null && hudBot.doorTraversalActive();
++        if (doorActive) {
++            if (!wasDoorActive) {
++                clearTouchInputs(null); // disconnect screen without clearing the door runner's own keys
++                sneak = false;
++                r.sneaking = false;
++            }
++            float[] la = hudBot.modLookAngles();
++            r.yaw = la[0];
++            r.pitch = la[1];
++        } else if (wasDoorActive && hudBot != null) {
++            clearTouchInputs(hudBot); // cleanly restore responsive walk/jump/look the moment door traversal finishes
+             float[] la = hudBot.modLookAngles();
+             r.yaw = la[0];
+             r.pitch = la[1];
+         }
++        wasDoorActive = doorActive;
+         boolean survival = GameState.gameMode == 0 || GameState.gameMode == 2;
+         boolean menu = screen != NONE || Inv.openId >= 0 || Hub.statHealth <= 0;
+         if (!menu) drawCrosshair(c, w, h);
+@@ -186,6 +198,14 @@ final class GameHud extends View {
+             drawTargetName(c, w);
+             if (showCoords) drawDebug(c);
+             drawControls(c, w, h);
++            if (doorActive) {
++                String msg = "Walking through door - screen locked (tap STOP DOOR)";
++                float sc = Math.max(1, gui * 0.72f), tw = textWidth(msg, sc);
++                float bx = w / 2f - tw / 2f - 8 * sc, by = Math.max(20 * dp, hotTop - 26 * sc);
++                ui.setColor(0xC0123A66);
++                c.drawRoundRect(new RectF(bx, by, bx + tw + 16 * sc, by + 16 * sc), 6 * dp, 6 * dp, ui);
++                text(c, msg, bx + 8 * sc, by + 4 * sc, 0xFFEAF4FF, true, sc);
++            }
+         }
+         if (Hub.statHealth <= 0) drawDeath(c, w, h);
+         else if (Inv.openId >= 0) drawContainer(c, w, h);
+@@ -724,7 +744,7 @@ final class GameHud extends View {
+     private int stickId = -1, lookId = -1;
+     private float stickX, stickY, kx, ky, lookX, lookY, lookDownX, lookDownY;
+     private long lookDownAt;
+-    private boolean holding, sneak, sprinting;
++    private boolean holding, sneak, sprinting, wasDoorActive;
+     private int[] holdTarget;
+     private long lastHit;
+ 
+@@ -742,12 +762,22 @@ final class GameHud extends View {
+         int i = e.getActionIndex();
+         int id = e.getPointerId(i);
+         Bot b = Hub.bot;
++        boolean doorLocked = b != null && b.doorTraversalActive();
+         switch (act) {
+             case MotionEvent.ACTION_DOWN:
+             case MotionEvent.ACTION_POINTER_DOWN: {
+                 float x = e.getX(i), y = e.getY(i);
+                 String btn = hit(x, y);
+                 boolean menu = screen != NONE || Inv.openId >= 0 || Hub.statHealth <= 0;
++                if (doorLocked) {
++                    // Completely disconnect screen controls during door traversal; only STOP DOOR / pause / chat respond.
++                    if (btn != null && (btn.equals("door") || btn.equals("pause") || btn.equals("chat") || btn.equals("chatbtn"))) {
++                        pressed.put(id, btn);
++                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
++                        press(btn, true, b);
++                    }
++                    break;
++                }
+                 if (btn != null) {
+                     pressed.put(id, btn);
+                     performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+@@ -768,6 +798,7 @@ final class GameHud extends View {
+                 break;
+             }
+             case MotionEvent.ACTION_MOVE:
++                if (doorLocked) break;
+                 for (int p = 0; p < e.getPointerCount(); p++) {
+                     int pid = e.getPointerId(p);
+                     float x = e.getX(p), y = e.getY(p);
+@@ -788,7 +819,6 @@ final class GameHud extends View {
+                                 b.inStrafe = 0;
+                                 sprinting = false;
+                             } else {
+-                                if (b.doorTraversalActive() && mag >= 0.35f) b.cancelDoorTraversal();
+                                 float ax = Math.abs(kx), ay = Math.abs(ky);
+                                 b.inForward = ay >= ax * 0.47f ? -Math.signum(ky) : 0;
+                                 b.inStrafe = ax >= ay * 0.47f ? -Math.signum(kx) : 0;
+@@ -818,7 +848,7 @@ final class GameHud extends View {
+                     stickId = -1;
+                     kx = ky = 0;
+                     sprinting = false;
+-                    if (b != null) {
++                    if (b != null && !doorLocked) {
+                         b.inForward = b.inStrafe = 0;
+                         b.inSprint = false;
+                     }
+@@ -838,7 +868,7 @@ final class GameHud extends View {
+     /** Hold detection and hold-to-break, run every frame. */
+     private void tickHold() {
+         Bot b = Hub.bot;
+-        if (b == null) return;
++        if (b == null || b.doorTraversalActive()) return;
+         if (lookId >= 0 && !holding && System.currentTimeMillis() - lookDownAt >= 300
+                 && Math.abs(lookX - lookDownX) + Math.abs(lookY - lookDownY) < 14 * dp) {
+             holding = true;
+@@ -890,7 +920,7 @@ final class GameHud extends View {
+ 
+     /** A short tap: hit the mob you're looking at, or use/place on the block, or use the held item. */
+     private void tap(Bot b) {
+-        if (b == null) return;
++        if (b == null || b.doorTraversalActive()) return;
+         r.swing();
+         World.Dot e = r.targetEntity;
+         if (e != null) {
+@@ -918,11 +948,11 @@ final class GameHud extends View {
+     }
+ 
+     private void press(String id, boolean down, Bot b) {
++        if (b != null && b.doorTraversalActive() && !id.equals("door") && !id.equals("pause") && !id.equals("chat") && !id.equals("chatbtn")) {
++            return;
++        }
+         if (id.equals("jump")) {
+-            if (b != null) {
+-                if (down) b.cancelDoorTraversal();
+-                b.inJump = down;
+-            }
++            if (b != null) b.inJump = down;
+             return;
+         }
+         if (!down) return;
+diff --git a/app/src/main/java/app/afkbot/MainActivity.java b/app/src/main/java/app/afkbot/MainActivity.java
+index 36b6bad..e64a663 100644
+--- a/app/src/main/java/app/afkbot/MainActivity.java
++++ b/app/src/main/java/app/afkbot/MainActivity.java
+@@ -1039,22 +1039,19 @@ public class MainActivity extends Activity implements Hub.Listener {
+         btns.addView(holdButton("Jump", new Toggle() {
+             public void set(boolean v) {
+                 Bot b = Hub.bot;
+-                if (b != null) {
+-                    if (v) b.cancelDoorTraversal();
+-                    b.inJump = v;
+-                }
++                if (b != null && !b.doorTraversalActive()) b.inJump = v;
+             }
+         }, false));
+         btns.addView(holdButton("Sneak", new Toggle() {
+             public void set(boolean v) {
+                 Bot b = Hub.bot;
+-                if (b != null) b.inSneak = v;
++                if (b != null && !b.doorTraversalActive()) b.inSneak = v;
+             }
+         }, true));
+         btns.addView(holdButton("Sprint", new Toggle() {
+             public void set(boolean v) {
+                 Bot b = Hub.bot;
+-                if (b != null) b.inSprint = v;
++                if (b != null && !b.doorTraversalActive()) b.inSprint = v;
+             }
+         }, true));
+         driveControls.addView(btns);
+@@ -1594,8 +1591,7 @@ public class MainActivity extends Activity implements Hub.Listener {
+                 }
+             }
+             Bot b = Hub.bot;
+-            if (b != null) {
+-                if (Math.abs(ky) >= 0.15f || Math.abs(kx) >= 0.15f) b.cancelDoorTraversal();
++            if (b != null && !b.doorTraversalActive()) {
+                 b.inForward = Math.abs(ky) < 0.15f ? 0 : -ky;
+                 b.inStrafe = Math.abs(kx) < 0.15f ? 0 : -kx;
+             }
 diff --git a/app/src/main/java/app/afkbot/ModNav.java b/app/src/main/java/app/afkbot/ModNav.java
-index b77d3da..2299136 100644
+index b77d3da..0556e82 100644
 --- a/app/src/main/java/app/afkbot/ModNav.java
 +++ b/app/src/main/java/app/afkbot/ModNav.java
-@@ -351,7 +351,7 @@ final class ModNav {
+@@ -314,8 +314,8 @@ final class ModNav {
+                 boolean outsideX = b.x() < next[0] - 0.02 || b.x() > next[0] + 1.02;
+                 boolean outsideZ = b.z() < next[2] - 0.02 || b.z() > next[2] + 1.02;
+                 boolean outside = plateAlongZ ? outsideX : outsideZ;
+-                if (perpErr > 0.10 && outside) {
+-                    // Funnel smoothly toward a point just in front of the open gap instead of snapping 90 degrees sideways.
++                if (perpErr > 0.16 && outside && flat > 0.65) {
++                    // Funnel smoothly toward a point just in front of the open gap when approaching from further out.
+                     double entryOff = 0.45;
+                     double targetX = plateAlongZ ? (b.x() < ax ? Math.min(b.x(), ax - entryOff) : Math.max(b.x(), ax + entryOff)) : ax;
+                     double targetZ = plateAlongZ ? az : (b.z() < az ? Math.min(b.z(), az - entryOff) : Math.max(b.z(), az + entryOff));
+@@ -325,8 +325,8 @@ final class ModNav {
+                         faceZ = (targetZ + az) * 0.5;
+                     }
+                 }
+-                // Advance cleanly once centered inside the doorway or past its centerline toward the next cell.
+-                if (!last && perpErr < 0.15 && Math.abs(feet[1] - next[1]) <= 1) {
++                // Advance cleanly once reasonably centered inside the doorway or past its centerline toward the next cell.
++                if (!last && perpErr < 0.24 && Math.abs(feet[1] - next[1]) <= 1) {
+                     int[] after = path.get(at + 1);
+                     if (plateAlongZ) {
+                         doorPassed = (after[0] > next[0] && b.x() >= ax - 0.05) || (after[0] < next[0] && b.x() <= ax + 0.05);
+@@ -336,7 +336,7 @@ final class ModNav {
+                 }
+             }
+         }
+-        double tol = isDoorStep ? 0.18 : 0.3;
++        double tol = isDoorStep ? 0.26 : 0.3;
+         if (doorPassed || flat < tol && Math.abs(feet[1] - next[1]) <= 1 || !isDoorStep && !last && feet[0] == next[0] && feet[1] == next[1] && feet[2] == next[2] && flat < 0.45) {
+             at++;
+             if (at >= path.size() || depth > 8) {
+@@ -351,8 +351,8 @@ final class ModNav {
          boolean wet = b.inWater();
          boolean isStairStep = Shapes.type(ModWorld.state(next[0], next[1] - 1, next[2])) == Shapes.STAIRS;
          boolean headroom = ModWorld.passable(feet[0], feet[1] + 2, feet[2]);
 -        boolean needJump = next[1] > feet[1] && headroom && (isStairStep ? b.hCollide() && b.onGround() : (b.onGround() || b.hCollide()));
+-        boolean jump = wet ? next[1] >= feet[1] : (!isDoorStep && needJump);
 +        boolean needJump = shouldJumpStep(b.y(), next[1], feet[1], isStairStep, headroom, b.onGround(), b.hCollide());
-         boolean jump = wet ? next[1] >= feet[1] : (!isDoorStep && needJump);
++        boolean jump = wet ? next[1] >= feet[1] : (isDoorStep ? (needJump && b.hCollide() && b.onGround() && next[1] - b.y() > 0.6) : needJump);
          boolean sprinting = sprint && !wet && !isDoorStep && !nextIsDoor && path.size() - at > 2 && b.food() > 6;
          // Slow down onto a narrow last step so it doesn't overshoot (not when the step is down).
+         boolean sneak = careful && last && flat < 1.2 && next[1] >= feet[1];
 @@ -360,6 +360,14 @@ final class ModNav {
          checkStuck(b, ax, ay, az);
      }
